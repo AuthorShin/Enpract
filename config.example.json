@@ -1,0 +1,9 @@
+{
+  "trilium_url": "http://192.168.1.10:8080",
+  "etapi_token": "PASTE_YOUR_ETAPI_TOKEN_HERE",
+  "note_ids": ["YOUR_NOTE_ID_1", "YOUR_NOTE_ID_2"],
+  "aliases": [
+    ["Humongous", "Humungous"],
+    ["Condescension", "Condescendence"]
+  ]
+}

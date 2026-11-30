@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+config.json
+.env
+*.log
+.DS_Store
+
+# SSH / deploy keys
+*.pem
+*.key
+id_*
+.ssh/
+
+# Personal note data — regenerate locally after import
+web/data/
+fixtures/sample_note.txt

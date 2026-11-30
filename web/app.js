@@ -1,0 +1,667 @@
+// Lexicon — local vocabulary trainer UI
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+const store = {
+  get(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(`lexicon.${key}`)) ?? fallback; }
+    catch { return fallback; }
+  },
+  set(key, value) { localStorage.setItem(`lexicon.${key}`, JSON.stringify(value)); },
+};
+
+const state = {
+  snapshot: null,
+  preview: null,
+  definitions: store.get('definitions', {}),
+  progress: store.get('progress', {}),
+  history: store.get('history', []),
+  settings: store.get('settings', { dailyLimit: 20, theme: 'light', modes: ['flashcard', 'type', 'choice', 'blank'] }),
+  session: [],
+  sessionIndex: 0,
+};
+
+function toast(message) {
+  const node = $('#toast');
+  node.textContent = message;
+  node.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 3200);
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function entries() { return state.snapshot?.entries ?? []; }
+function isFlagged(entry) { return Boolean(entry.flags?.length || entry.flag_reason); }
+function today() { return new Date().toISOString().slice(0, 10); }
+function primaryMeaning(entry) {
+  if (state.definitions[entry.id]) return state.definitions[entry.id];
+  const sense = entry.senses?.[0];
+  if (sense) return `${sense.pos ? `${sense.pos}. ` : ''}${sense.definition}`;
+  return entry.context || '';
+}
+function reasonText(reason) {
+  return ({
+    no_offline_definition: 'No offline dictionary could define this. Add a meaning you trust.',
+    definition_needs_check: 'A meaning was suggested by another source — please verify it.',
+  }[reason] || reason || 'Needs review');
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  state.settings.theme = theme;
+  store.set('settings', state.settings);
+}
+setTheme(state.settings.theme || 'light');
+
+function switchView(name) {
+  $$('.view').forEach((view) => view.classList.toggle('is-active', view.id === `view-${name}`));
+  $$('.nav-item').forEach((item) => item.classList.toggle('is-active', item.dataset.view === name));
+}
+
+$('#nav').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-view]');
+  if (button) switchView(button.dataset.view);
+});
+$('#theme-toggle').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+$('#theme-light').addEventListener('click', () => setTheme('light'));
+$('#theme-dark').addEventListener('click', () => setTheme('dark'));
+$('#leave-session').addEventListener('click', () => switchView('dashboard'));
+
+$('#mode-chips').addEventListener('click', (event) => {
+  const chip = event.target.closest('.chip');
+  if (!chip) return;
+  if (chip.dataset.mode === 'read') { switchView('reading'); renderReading(); return; }
+  chip.classList.toggle('is-on');
+  const modes = $$('.chip.is-on').map((item) => item.dataset.mode);
+  state.settings.modes = modes;
+  store.set('settings', state.settings);
+});
+
+function streak() {
+  const dates = new Set(state.history);
+  let count = 0;
+  const cursor = new Date(today() + 'T00:00:00');
+  while (dates.has(cursor.toISOString().slice(0, 10))) {
+    count += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return count;
+}
+
+function addDays(dateString, days) {
+  const date = new Date(`${dateString}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function buildQueue() {
+  const date = today();
+  const overdue = [];
+  const fresh = [];
+  for (const entry of entries()) {
+    const progress = state.progress[entry.id];
+    if (!progress) { fresh.push(entry); continue; }
+    if ((progress.due || progress.last || '0000-00-00') <= date) overdue.push(entry);
+  }
+  const selected = (state.settings.modes || []).filter((mode) => mode !== 'read');
+  const modes = selected.length ? selected : ['flashcard'];
+  return [...overdue, ...fresh].slice(0, state.settings.dailyLimit).map((entry, index) => ({
+    entry,
+    mode: modes[index % modes.length],
+    revealed: false,
+    answer: '',
+    checked: false,
+    correct: false,
+    options: [],
+  }));
+}
+
+function dueEntries() {
+  return buildQueue().map((card) => card.entry);
+}
+
+function renderDashboard() {
+  const now = new Date();
+  $('#today-date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#greeting').textContent = now.getHours() < 12 ? 'Good morning.' : now.getHours() < 18 ? 'Good afternoon.' : 'Good evening.';
+  const due = dueEntries();
+  const target = state.settings.dailyLimit;
+  const shown = Math.min(due.length, target);
+  $('#goal-number').textContent = shown;
+  $('#goal-target').textContent = target;
+  $('#goal-ring').style.setProperty('--p', target ? Math.round((shown / target) * 100) : 0);
+  $('#goal-ring').closest('.hero-card').querySelector('#hero-status').textContent = entries().length
+    ? `${due.length} words are waiting for you. Practice a little, then come back tomorrow.`
+    : 'No notes loaded yet. Import a note to begin.';
+  $('#start-session').disabled = !entries().length;
+  $('#streak-value').textContent = streak();
+  $('#entry-count').textContent = entries().length;
+  const familyCount = new Set(entries().map((entry) => entry.family)).size;
+  $('#family-count').textContent = `${familyCount} families · ${entries().filter(isFlagged).length} flagged`;
+  $('#nav-flag-count').textContent = entries().filter(isFlagged).length;
+
+  const cells = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const date = new Date(now);
+    date.setDate(date.getDate() - i);
+    cells.push(`<span class="${state.history.includes(date.toISOString().slice(0, 10)) ? 'on' : ''}" title="${date.toISOString().slice(0, 10)}"></span>`);
+  }
+  $('#heatmap').innerHTML = cells.join('');
+}
+
+function renderLibrary() {
+  const query = $('#library-search').value.trim().toLowerCase();
+  const filter = $('#library-filter').value;
+  const rows = entries().filter((entry) => {
+    if (filter === 'flagged' && !isFlagged(entry)) return false;
+    if (filter === 'multiword' && entry.word_count <= 1) return false;
+    if (filter === 'context' && !entry.context) return false;
+    if (!query) return true;
+    const meaning = primaryMeaning(entry);
+    return `${entry.head} ${entry.family} ${entry.context} ${meaning}`.toLowerCase().includes(query);
+  });
+  $('#library-body').innerHTML = rows.length
+    ? rows.slice(0, 400).map((entry) => {
+        const meaning = primaryMeaning(entry);
+        const senseCount = entry.senses?.length || 0;
+        const status = isFlagged(entry)
+          ? `<span class="tag warn">flagged</span>`
+          : senseCount ? `<span class="tag">${senseCount} sense${senseCount > 1 ? 's' : ''}</span>` : `<span class="tag">self-rating</span>`;
+        const extras = [
+          entry.occurrences > 1 ? `${entry.occurrences}× in notes` : '',
+          meaning ? escapeHtml(meaning) : '',
+          entry.context ? `“${escapeHtml(entry.context)}”` : '',
+        ].filter(Boolean).join(' · ');
+        return `<tr><td class="word">${escapeHtml(entry.head)}<div class="stat-note">${extras}</div></td><td>${escapeHtml(entry.family)}</td><td>${escapeHtml(entry.source_note || '')} · line ${entry.source_line}</td><td>${status}</td></tr>`;
+      }).join('')
+    : '<tr><td colspan="4" class="empty">No matching entries.</td></tr>';
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+}
+
+function renderFlagged() {
+  const flagged = entries().filter(isFlagged);
+  $('#flagged-list').innerHTML = flagged.length
+    ? flagged.map((entry) => {
+        const reason = reasonText(entry.flag_reason || (entry.flags || []).join(', ').replaceAll('_', ' '));
+        const suggestion = entry.senses?.[0]
+          ? `<p><em>${escapeHtml(entry.senses[0].definition)}</em> — ${escapeHtml(entry.senses[0].source)}</p>`
+          : '';
+        return `<div class="card flagged-row">
+          <div><div class="word">${escapeHtml(entry.head)}</div><p>${escapeHtml(reason)} · ${escapeHtml(entry.family)}</p>${suggestion}</div>
+          <input data-define="${escapeHtml(entry.id)}" value="${escapeHtml(state.definitions[entry.id] || '')}" placeholder="Add a meaning you trust (optional)">
+          <button class="ghost-button" data-save="${escapeHtml(entry.id)}">Save</button>
+        </div>`;
+      }).join('')
+    : '<div class="card"><p class="hint">Nothing flagged. Words without a dictionary meaning will show up here after enrichment is enabled.</p></div>';
+}
+
+function renderPreview() {
+  if (!state.preview) return;
+  const { stats, largest_families, review_entries, sample } = state.preview;
+  const tiles = [
+    ['Lines', stats.nonempty_lines], ['Unique', stats.unique_entries],
+    ['Duplicates', stats.exact_duplicates], ['Phrases', stats.multiword_entries],
+    ['With context', stats.with_context], ['Families', stats.families],
+    ['Grouped', stats.grouped_entries], ['To review', stats.review_flags],
+    ['Ignored', stats.ignored_lines],
+  ];
+  $('#preview-content').innerHTML = `
+    <div class="preview-section"><h3>What was found</h3><div class="stat-grid">${tiles.map(([label, value]) => `<div class="stat-tile"><strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>
+    <div class="preview-section"><h3>Families detected</h3><ul class="family-list">${largest_families.map((family) => `<li><b>${escapeHtml(family.label)}</b> — <span>${family.members.map(escapeHtml).join(' · ')}</span></li>`).join('') || '<li>None</li>'}</ul></div>
+    <div class="preview-section"><h3>Flagged for review</h3><ul class="review-list">${review_entries.map((entry) => `<li><code>${escapeHtml(entry.head)}</code> <span>line ${entry.line} · ${entry.flags.join(', ').replaceAll('_', ' ')}</span></li>`).join('') || '<li>None</li>'}</ul></div>
+    <div class="preview-section"><h3>First entries</h3><ul class="review-list">${sample.slice(0, 8).map((entry) => `<li><code>${escapeHtml(entry.head)}</code> <span>${escapeHtml(entry.family)}${entry.context ? ` · “${escapeHtml(entry.context)}”` : ''}</span></li>`).join('')}</ul></div>
+    <button class="primary-button" id="commit-import">Save ${stats.unique_entries} entries <span>→</span></button>`;
+  $('#preview-empty').hidden = true;
+  $('#preview-content').hidden = false;
+  $('#commit-import').addEventListener('click', commitImport);
+}
+
+async function analyze() {
+  const message = $('#import-message');
+  message.textContent = 'Analyzing…';
+  try {
+    const result = await api('/api/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: $('#note-text').value, note_name: $('#note-name').value || 'Imported note' }),
+    });
+    state.preview = result;
+    renderPreview();
+    message.textContent = 'Preview ready. Nothing has been saved yet.';
+  } catch (error) {
+    message.textContent = `Could not analyze: ${error.message}`;
+  }
+}
+
+async function commitImport() {
+  try {
+    const meta = await api('/api/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entries: state.preview.entries, sources: [{ name: $('#note-name').value }] }),
+    });
+    await loadSnapshot();
+    toast(`Saved ${meta.entry_count} entries.`);
+    switchView('dashboard');
+  } catch (error) { toast(`Could not save: ${error.message}`); }
+}
+
+async function syncTrilium() {
+  const message = $('#import-message');
+  message.textContent = 'Syncing from Trilium…';
+  try {
+    const meta = await api('/api/sync', { method: 'POST' });
+    await loadSnapshot();
+    message.textContent = `Synced ${meta.entry_count} entries.`;
+    toast('Sync complete.');
+    switchView('dashboard');
+  } catch (error) { message.textContent = `Sync failed: ${error.message}`; }
+}
+
+function startSession() {
+  state.session = buildQueue();
+  state.sessionIndex = 0;
+  if (!state.session.length) { toast('Everything is due tomorrow. Come back then.'); return; }
+  switchView('session');
+  renderSession();
+}
+
+function normalizedAnswer(value) {
+  return String(value || '').trim().toLowerCase()
+    .replace(/[’`]/g, "'").replace(/[.,;!?]/g, '').replace(/\s+/g, ' ');
+}
+
+function escapeRegex(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function shuffle(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+function acceptAnswers(entry) {
+  const answers = new Set([entry.key]);
+  for (const sense of entry.senses || []) {
+    if (sense.derived_from) answers.add(normalizedAnswer(sense.derived_from));
+  }
+  return answers;
+}
+
+function meaningHtml(entry) {
+  const senses = (entry.senses || []).slice(0, 3);
+  if (senses.length) {
+    return senses.map((sense) => `<div><b>${escapeHtml(sense.pos || '')}.</b> ${escapeHtml(sense.definition)}${sense.examples?.length ? `<div class="stat-note"><em>${escapeHtml(sense.examples[0])}</em></div>` : ''}</div>`).join('');
+  }
+  return escapeHtml(state.definitions[entry.id] || entry.context || 'No dictionary meaning — recall it yourself and grade honestly.');
+}
+
+function familyHtml(entry) {
+  const related = entries().filter((item) => item.family === entry.family && item.id !== entry.id).map((item) => item.head);
+  return related.length ? `<div class="stat-note" style="margin-top:18px">Family: ${related.map(escapeHtml).join(' · ')}</div>` : '';
+}
+
+function gradeButtons() {
+  return `<div class="session-actions">
+    <button class="ghost-button" data-grade="0">Again</button>
+    <button class="ghost-button" data-grade="1">Hard</button>
+    <button class="primary-button" data-grade="2">Good</button>
+    <button class="ghost-button" data-grade="3">Easy</button>
+  </div><p class="hint" style="margin-top:20px">Keys 1–4 grade the card.</p>`;
+}
+
+function makeChoices(entry) {
+  const pool = entries().filter((item) => item.id !== entry.id
+    && item.family !== entry.family
+    && ((item.senses || []).length || state.definitions[item.id] || item.context));
+  const pos = entry.senses?.[0]?.pos;
+  const samePos = pool.filter((item) => item.senses?.[0]?.pos === pos);
+  const source = samePos.length >= 3 ? samePos : pool;
+  return shuffle([entry.head, ...shuffle(source).slice(0, 3).map((item) => item.head)]);
+}
+
+function exampleWithBlank(entry) {
+  const candidates = [entry.context, ...(entry.senses || []).flatMap((sense) => sense.examples || [])].filter(Boolean);
+  const pattern = new RegExp(`\\b${escapeRegex(entry.head)}\\b`, 'i');
+  for (const text of candidates) {
+    if (pattern.test(text)) return text.replace(pattern, '________');
+  }
+  return '';
+}
+
+function renderSession() {
+  const card = state.session[state.sessionIndex];
+  $('#session-progress').textContent = card ? `${state.sessionIndex + 1} of ${state.session.length} · ${card.mode}` : '';
+  if (!card) {
+    $('#session-card').innerHTML = `<div><h2>Session complete</h2><p class="lede">Nice work. Your streak is ${streak()} days.</p><div class="session-actions"><button class="primary-button" id="finish-session">Back to today</button></div></div>`;
+    $('#finish-session').addEventListener('click', () => switchView('dashboard'));
+    return;
+  }
+  const entry = card.entry;
+  const hasMeaning = Boolean((entry.senses || []).length || state.definitions[entry.id] || entry.context);
+  const mode = hasMeaning ? card.mode : 'flashcard';
+  const showWord = mode === 'flashcard';
+  let body = '';
+
+  if (mode === 'flashcard') {
+    body = `<div class="session-answer${card.revealed ? '' : ' is-hidden'}">${meaningHtml(entry)}</div>
+      ${card.revealed ? gradeButtons() : '<div class="session-actions"><button class="primary-button" data-action="reveal">Reveal meaning</button></div>'}
+      ${familyHtml(entry)}`;
+  } else if (mode === 'type') {
+    body = `<p class="session-prompt">${meaningHtml(entry)}</p>
+      <input class="session-input" id="answer-input" placeholder="Type the word or phrase" autocomplete="off" value="${escapeHtml(card.answer)}" ${card.checked ? 'disabled' : ''}>
+      ${card.checked ? `<p class="session-feedback ${card.correct ? 'ok' : 'bad'}">${card.correct ? 'Correct.' : `Answer: ${escapeHtml(entry.head)}`}</p>${gradeButtons()}${familyHtml(entry)}` : '<div class="session-actions"><button class="primary-button" data-action="check">Check</button></div>'}`;
+  } else if (mode === 'choice') {
+    if (!card.options.length) card.options = makeChoices(entry);
+    body = `<p class="session-prompt">${meaningHtml(entry)}</p>
+      <div class="choice-grid">${card.options.map((option, index) => `<button class="choice ${card.checked && option === entry.head ? 'is-correct' : ''} ${card.checked && option !== entry.head && option === card.answer ? 'is-wrong' : ''}" data-choice="${escapeHtml(option)}" ${card.checked ? 'disabled' : ''}>${String.fromCharCode(65 + index)}. ${escapeHtml(option)}</button>`).join('')}</div>
+      ${card.checked ? `<p class="session-feedback ${card.correct ? 'ok' : 'bad'}">${card.correct ? 'Correct.' : `Answer: ${escapeHtml(entry.head)}`}</p>${gradeButtons()}${familyHtml(entry)}` : ''}`;
+  } else if (mode === 'blank') {
+    const sentence = exampleWithBlank(entry);
+    body = sentence
+      ? `<p class="session-prompt">${escapeHtml(sentence)}</p>
+         <input class="session-input" id="answer-input" placeholder="Fill in the blank" autocomplete="off" value="${escapeHtml(card.answer)}" ${card.checked ? 'disabled' : ''}>
+         ${card.checked ? `<p class="session-feedback ${card.correct ? 'ok' : 'bad'}">${card.correct ? 'Correct.' : `Answer: ${escapeHtml(entry.head)}`}</p>${gradeButtons()}${familyHtml(entry)}` : '<div class="session-actions"><button class="primary-button" data-action="check">Check</button></div>'}`
+      : `<div class="session-answer${card.revealed ? '' : ' is-hidden'}">${meaningHtml(entry)}</div>${card.revealed ? gradeButtons() : '<div class="session-actions"><button class="primary-button" data-action="reveal">Reveal meaning</button></div>'}`;
+  }
+
+  $('#session-card').innerHTML = `
+    <div class="session-pos">${isFlagged(entry) ? 'needs review ·' : ''} ${escapeHtml(entry.family)} · ${mode}</div>
+    ${showWord ? `<div class="session-word">${escapeHtml(entry.head)}</div>` : ''}
+    ${body}`;
+  bindSessionEvents(card);
+}
+
+function checkAnswer(card) {
+  card.checked = true;
+  card.correct = acceptAnswers(card.entry).has(normalizedAnswer(card.answer));
+  renderSession();
+}
+
+function bindSessionEvents(card) {
+  const root = $('#session-card');
+  root.querySelectorAll('[data-grade]').forEach((button) => button.addEventListener('click', () => grade(Number(button.dataset.grade))));
+  const reveal = root.querySelector('[data-action="reveal"]');
+  if (reveal) reveal.addEventListener('click', () => { card.revealed = true; renderSession(); });
+  const check = root.querySelector('[data-action="check"]');
+  if (check) check.addEventListener('click', () => checkAnswer(card));
+  root.querySelectorAll('[data-choice]').forEach((button) => button.addEventListener('click', () => {
+    card.answer = button.dataset.choice;
+    card.checked = true;
+    card.correct = card.answer === card.entry.head;
+    renderSession();
+  }));
+  const input = root.querySelector('#answer-input');
+  if (input) {
+    input.addEventListener('input', (event) => { card.answer = event.target.value; });
+    input.focus();
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); checkAnswer(card); }
+    });
+  }
+}
+
+function grade(quality) {
+  const card = state.session[state.sessionIndex];
+  if (!card) return;
+  const progress = state.progress[card.entry.id] || { ease: 2.5, interval: 0, reps: 0, lapses: 0 };
+  if (quality === 0) {
+    progress.reps = 0;
+    progress.lapses += 1;
+    progress.interval = 1;
+    progress.ease = Math.max(1.3, progress.ease - 0.2);
+  } else {
+    progress.reps += 1;
+    if (progress.reps === 1) progress.interval = 1;
+    else if (progress.reps === 2) progress.interval = 6;
+    else {
+      const factor = quality === 1 ? 1.2 : quality === 3 ? 1.3 : 1;
+      progress.interval = Math.max(1, Math.round(progress.interval * progress.ease * factor));
+    }
+    progress.ease = Math.max(1.3, Math.min(3, progress.ease + 0.1 - (3 - quality) * 0.08));
+  }
+  progress.last = today();
+  progress.due = addDays(today(), progress.interval);
+  state.progress[card.entry.id] = progress;
+  store.set('progress', state.progress);
+  if (!state.history.includes(today())) {
+    state.history.push(today());
+    store.set('history', state.history);
+  }
+  state.sessionIndex += 1;
+  renderSession();
+}
+
+document.addEventListener('keydown', (event) => {
+  if (!$('#view-session').classList.contains('is-active')) return;
+  const card = state.session[state.sessionIndex];
+  if (!card) return;
+  if (event.key === ' ' && !card.revealed && card.mode === 'flashcard' && ((card.entry.senses || []).length || card.entry.context)) {
+    event.preventDefault();
+    card.revealed = true;
+    renderSession();
+  }
+  if (['1', '2', '3', '4'].includes(event.key) && (card.revealed || card.checked)) grade(Number(event.key) - 1);
+});
+
+function exportJson(filename, payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function loadSnapshot() {
+  try {
+    const response = await fetch('data/snapshot.json', { cache: 'no-store' });
+    state.snapshot = response.ok ? await response.json() : null;
+  } catch { state.snapshot = null; }
+  renderDashboard();
+  renderLibrary();
+  renderFlagged();
+  const dictionary = state.snapshot?.dictionary;
+  $('#dictionary-info').textContent = dictionary
+    ? `${dictionary.resolved} words defined as of ${dictionary.generated_at}. Sources: ${dictionary.attributions.map((item) => `${item.name} (${item.license})`).join(', ')}.`
+    : 'Not built yet.';
+}
+
+$('#analyze').addEventListener('click', analyze);
+$('#sync-trilium').addEventListener('click', syncTrilium);
+$('#start-session').addEventListener('click', startSession);
+$('#library-search').addEventListener('input', renderLibrary);
+$('#library-filter').addEventListener('change', renderLibrary);
+$('#flagged-list').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-save]');
+  if (!button) return;
+  const id = button.dataset.save;
+  state.definitions[id] = $(`[data-define="${CSS.escape(id)}"]`).value.trim();
+  store.set('definitions', state.definitions);
+  renderLibrary();
+  toast('Meaning saved locally.');
+});
+$('#export-flags').addEventListener('click', () => {
+  const flagged = entries().filter(isFlagged).map((entry) => ({ ...entry, my_meaning: state.definitions[entry.id] || '' }));
+  exportJson('lexicon-flagged.json', flagged);
+});
+$('#daily-limit').addEventListener('input', (event) => {
+  state.settings.dailyLimit = Number(event.target.value);
+  $('#limit-value').textContent = event.target.value;
+  store.set('settings', state.settings);
+  renderDashboard();
+});
+$('#limit-value').textContent = state.settings.dailyLimit;
+$('#daily-limit').value = state.settings.dailyLimit;
+$('#backup-export').addEventListener('click', () => exportJson('lexicon-backup.json', {
+  snapshot: state.snapshot, definitions: state.definitions, progress: state.progress,
+  history: state.history, settings: state.settings,
+}));
+$('#backup-import').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data.snapshot) throw new Error('not a Lexicon backup');
+    state.snapshot = data.snapshot;
+    state.definitions = data.definitions || {};
+    state.progress = data.progress || {};
+    state.history = data.history || [];
+    state.settings = data.settings || state.settings;
+    store.set('definitions', state.definitions);
+    store.set('progress', state.progress);
+    store.set('history', state.history);
+    store.set('settings', state.settings);
+    await api('/api/commit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data.snapshot) });
+    await loadSnapshot();
+    toast('Backup restored.');
+  } catch (error) { toast(`Restore failed: ${error.message}`); }
+});
+
+$('#note-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  $('#note-text').value = await file.text();
+  if (!$('#note-name').value || $('#note-name').value === 'My vocabulary note') $('#note-name').value = file.name;
+});
+
+function highlightWords(text, words) {
+  const ordered = [...words].sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`\\b(${ordered.map(escapeRegex).join('|')})\\b`, 'gi');
+  let output = '';
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    output += escapeHtml(text.slice(last, match.index));
+    output += `<mark>${escapeHtml(match[0])}</mark>`;
+    last = match.index + match[0].length;
+  }
+  return output + escapeHtml(text.slice(last));
+}
+
+const READING_INTROS = {
+  report: 'The following report gathers a working set of terms from the notebook. It does not attempt a complete account of each one; it offers a starting point for reading.',
+  academic: 'This short paper treats the selected vocabulary as a small corpus. Meaning is approached through the glosses recorded in the notes, and through the contexts in which each term has appeared.',
+  narrative: 'The passage below follows a thread through the notebook rather than a list. Each term is a place the reading stopped for a moment.',
+  opinion: 'There is a case for learning words in company rather than alone. A word kept beside other words is easier to recall than one kept in isolation.',
+  observation: 'Field notes, arranged loosely around the day’s selection. The emphasis is on noticing rather than concluding.',
+};
+const READING_OUTROS = {
+  report: 'The report closes here. Each highlighted term can be revisited tomorrow.',
+  academic: 'The argument is deliberately modest: repeated exposure, rather than a single definition, is what fixes a word.',
+  narrative: 'By the end, the thread has doubled back on itself, which is often how reading works.',
+  opinion: 'That is why these passages exist: to make the words keep each other company.',
+  observation: 'End of entry.',
+};
+
+function generateReading() {
+  const count = Number($('#reading-count').value);
+  const style = $('#reading-style').value;
+  let pool = buildQueue().map((card) => card.entry)
+    .filter((entry) => (entry.senses || []).length || state.definitions[entry.id] || entry.context);
+  if (pool.length < count) {
+    const extra = entries().filter((entry) => !pool.includes(entry)
+      && ((entry.senses || []).length || state.definitions[entry.id] || entry.context));
+    pool = [...pool, ...shuffle(extra)];
+  }
+  const chosen = shuffle(pool).slice(0, count);
+  if (!chosen.length) {
+    $('#reading-text').innerHTML = '<p class="hint">No entries with meanings yet. Import and build the dictionary first.</p>';
+    return;
+  }
+
+  const words = chosen.map((entry) => entry.head);
+  const frames = [
+    (entry, definition) => `We begin with ${entry.head}, which the notes define as “${definition}”.`,
+    (entry, definition) => `A related term is ${entry.head}: “${definition}”.`,
+    (entry, definition) => `${entry.head} deserves separate attention. In this context it means “${definition}”.`,
+    (entry, definition) => `Consider ${entry.head}, best read here as “${definition}”.`,
+  ];
+  const paragraphs = [READING_INTROS[style] || READING_INTROS.report];
+  let current = [];
+  chosen.forEach((entry, index) => {
+    const definition = state.definitions[entry.id] || primaryMeaning(entry).replace(/^\w+\.\s*/, '');
+    let sentence = frames[index % frames.length](entry, definition);
+    const example = entry.context || entry.senses?.[0]?.examples?.[0];
+    if (example) sentence += ` The notes give the example “${example.replace(/[“”]/g, '')}”.`;
+    current.push(sentence);
+    if (current.length === 3) { paragraphs.push(current.join(' ')); current = []; }
+  });
+  if (current.length) paragraphs.push(current.join(' '));
+  paragraphs.push(READING_OUTROS[style] || READING_OUTROS.report);
+
+  const html = paragraphs.map((paragraph) => `<p>${highlightWords(paragraph, words)}</p>`).join('');
+  const glossaryHtml = chosen.map((entry) => {
+    const sense = entry.senses?.[0];
+    return `<div><b>${escapeHtml(entry.head)}</b>${sense?.pos ? ` <span class="tag">${escapeHtml(sense.pos)}</span>` : ''}<div>${escapeHtml(state.definitions[entry.id] || sense?.definition || entry.context || '')}</div></div>`;
+  }).join('');
+  $('#reading-text').innerHTML = html;
+  $('#reading-glossary').innerHTML = glossaryHtml;
+  store.set('reading', { html, glossaryHtml, style, words });
+  toast('Passage generated.');
+}
+
+function renderReading() {
+  const saved = store.get('reading', null);
+  if (saved?.html) {
+    $('#reading-text').innerHTML = saved.html;
+    $('#reading-glossary').innerHTML = saved.glossaryHtml || '';
+    $('#reading-style').value = saved.style || 'report';
+  }
+}
+
+let speaking = false;
+$('#reading-new').addEventListener('click', generateReading);
+$('#reading-count').addEventListener('input', (event) => { $('#reading-count-value').textContent = event.target.value; });
+$('#reading-style').addEventListener('change', generateReading);
+$('#reading-save').addEventListener('click', () => {
+  store.set('reading', {
+    html: $('#reading-text').innerHTML,
+    glossaryHtml: $('#reading-glossary').innerHTML,
+    style: $('#reading-style').value,
+  });
+  toast('Passage saved on this device.');
+});
+$('#read-aloud').addEventListener('click', () => {
+  if (speaking) {
+    speechSynthesis.cancel();
+    speaking = false;
+    $('#read-aloud').textContent = 'Read aloud';
+    return;
+  }
+  const text = $('#reading-text').innerText.trim();
+  if (!text) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.onend = () => { speaking = false; $('#read-aloud').textContent = 'Read aloud'; };
+  speechSynthesis.speak(utterance);
+  speaking = true;
+  $('#read-aloud').textContent = 'Stop reading';
+});
+
+async function init() {
+  const savedModes = state.settings.modes || ['flashcard', 'type', 'choice', 'blank'];
+  $$('.chip[data-mode]').forEach((chip) => chip.classList.toggle('is-on', savedModes.includes(chip.dataset.mode)));
+  await loadSnapshot();
+  try {
+    const config = await api('/api/config');
+    $('#config-status').textContent = config.configured
+      ? `Trilium configured with ${config.note_count} note(s). Sync is ready.`
+      : 'Trilium is not configured yet.';
+  } catch {
+    $('#config-status').textContent = 'Local helper server is not running. Import needs it.';
+    $('#sync-dot').classList.add('is-error');
+  }
+}
+init();

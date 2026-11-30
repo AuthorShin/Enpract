@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lexicon — daily words from your notes</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="rail">
+      <div class="brand">
+        <span class="brand-mark">Lx</span>
+        <span class="brand-name">Lexicon</span>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="nav-item is-active" data-view="dashboard"><span class="nav-icon">◉</span>Today</button>
+        <button class="nav-item" data-view="library"><span class="nav-icon">▤</span>Library</button>
+        <button class="nav-item" data-view="reading"><span class="nav-icon">✎</span>Reading</button>
+        <button class="nav-item" data-view="flagged"><span class="nav-icon">⚑</span>Flagged <span class="nav-badge" id="nav-flag-count">0</span></button>
+        <button class="nav-item" data-view="import"><span class="nav-icon">↧</span>Import</button>
+        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
+      </nav>
+      <div class="rail-foot">
+        <div class="sync-dot" id="sync-dot"></div>
+        <span id="sync-label">local</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- Today -->
+      <section class="view is-active" id="view-dashboard">
+        <header class="page-head">
+          <div>
+            <p class="eyebrow" id="today-date"></p>
+            <h1 id="greeting">Good to see you.</h1>
+            <p class="lede">A little practice, every day.</p>
+          </div>
+          <button class="icon-button" id="theme-toggle" title="Toggle theme">◐</button>
+        </header>
+
+        <div class="dashboard-grid">
+          <article class="card hero-card">
+            <div class="hero-ring" id="goal-ring">
+              <div class="ring-inner"><span id="goal-number">0</span><small>of <span id="goal-target">20</span> due</small></div>
+            </div>
+            <div class="hero-copy">
+              <h2>Today's review</h2>
+              <p id="hero-status">No notes loaded yet. Import a note to begin.</p>
+              <button class="primary-button" id="start-session" disabled>Start session <span>→</span></button>
+            </div>
+          </article>
+
+          <article class="card stat-card">
+            <p class="stat-label">Streak</p>
+            <p class="stat-value"><span id="streak-value">0</span><small> days</small></p>
+            <div class="heatmap" id="heatmap"></div>
+          </article>
+
+          <article class="card stat-card">
+            <p class="stat-label">Words in library</p>
+            <p class="stat-value" id="entry-count">0</p>
+            <p class="stat-note" id="family-count">0 families</p>
+          </article>
+
+          <article class="card modes-card">
+            <p class="stat-label">Practice mix</p>
+            <div class="chip-row" id="mode-chips">
+              <button class="chip is-on" data-mode="flashcard">Flashcards</button>
+              <button class="chip is-on" data-mode="type">Type the word</button>
+              <button class="chip is-on" data-mode="choice">Multiple choice</button>
+              <button class="chip is-on" data-mode="blank">Fill in the blank</button>
+              <button class="chip is-on" data-mode="read">Reading</button>
+            </div>
+            <p class="stat-note">Modes needing a meaning fall back to self-rating until a definition is available.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Library -->
+      <section class="view" id="view-library">
+        <header class="page-head">
+          <div><p class="eyebrow">Your notes</p><h1>Library</h1><p class="lede">Every entry, grouped by family.</p></div>
+        </header>
+        <div class="toolbar">
+          <input class="search" id="library-search" type="search" placeholder="Search words, meanings, examples…">
+          <select id="library-filter"><option value="all">All entries</option><option value="flagged">Flagged only</option><option value="multiword">Phrases only</option><option value="context">With examples</option></select>
+        </div>
+        <div class="card table-card">
+          <table class="word-table">
+            <thead><tr><th>Word or phrase</th><th>Family</th><th>From your notes</th><th>Status</th></tr></thead>
+            <tbody id="library-body"><tr><td colspan="4" class="empty">No notes loaded.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Reading -->
+      <section class="view" id="view-reading">
+        <header class="page-head">
+          <div><p class="eyebrow">In context</p><h1>Reading</h1><p class="lede">A piece of writing built from your words, with the targets highlighted.</p></div>
+          <div class="button-row">
+            <button class="ghost-button" id="reading-new">New passage</button>
+            <button class="ghost-button" id="reading-save">Save</button>
+            <button class="ghost-button" id="read-aloud">Read aloud</button>
+          </div>
+        </header>
+        <div class="card reading-card">
+          <div class="reading-controls">
+            <div class="field"><label for="reading-style">Style</label><select id="reading-style"><option value="report">Short report</option><option value="academic">Academic paragraph</option><option value="narrative">Narrative</option><option value="opinion">Opinion piece</option><option value="observation">Field notes</option></select></div>
+            <div class="field"><label for="reading-count">Words to include <span id="reading-count-value">10</span></label><input type="range" id="reading-count" min="5" max="20" value="10"></div>
+          </div>
+          <div class="reading-text" id="reading-text"><p class="hint">Choose a style and generate a passage.</p></div>
+          <h3 class="reading-glossary-title">Glossary</h3>
+          <div class="reading-glossary" id="reading-glossary"></div>
+        </div>
+      </section>
+
+      <!-- Flagged -->
+      <section class="view" id="view-flagged">
+        <header class="page-head">
+          <div><p class="eyebrow">Needs a human</p><h1>Flagged</h1><p class="lede">Words no offline dictionary could define. They still appear in practice as self-rating.</p></div>
+          <button class="ghost-button" id="export-flags">Export list</button>
+        </header>
+        <div id="flagged-list" class="stack"></div>
+      </section>
+
+      <!-- Import -->
+      <section class="view" id="view-import">
+        <header class="page-head">
+          <div><p class="eyebrow">Step one</p><h1>Import notes</h1><p class="lede">Paste a note, or sync straight from Trilium. Nothing is saved until you confirm the preview.</p></div>
+        </header>
+        <div class="import-grid">
+          <article class="card">
+            <div class="field">
+              <label for="note-name">Note name</label>
+              <input id="note-name" value="My vocabulary note" placeholder="e.g. Literature words">
+            </div>
+            <div class="field">
+              <label for="note-text">Note contents (one entry per line)</label>
+              <textarea id="note-text" rows="14" placeholder="Ubiquitous&#10;Freudian slip&#10;Chaste (The most chaste of men)"></textarea>
+            </div>
+            <div class="button-row">
+              <label class="file-button">Choose .txt file<input type="file" id="note-file" accept=".txt,.md,text/plain" hidden></label>
+              <button class="primary-button" id="analyze">Analyze note <span>→</span></button>
+              <button class="ghost-button" id="sync-trilium">Sync from Trilium</button>
+            </div>
+            <p class="hint" id="import-message"></p>
+          </article>
+          <article class="card preview-card" id="preview-card">
+            <div class="preview-empty" id="preview-empty">The preview report will appear here.</div>
+            <div id="preview-content" hidden></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section class="view" id="view-settings">
+        <header class="page-head">
+          <div><p class="eyebrow">Preferences</p><h1>Settings</h1><p class="lede">Everything stays on this device.</p></div>
+        </header>
+        <div class="settings-grid">
+          <article class="card">
+            <h3>Daily goal</h3>
+            <div class="field"><label for="daily-limit">New words per day <span id="limit-value">20</span></label><input type="range" id="daily-limit" min="5" max="100" step="5" value="20"></div>
+          </article>
+          <article class="card">
+            <h3>Appearance</h3>
+            <div class="button-row"><button class="ghost-button" id="theme-light">Light</button><button class="ghost-button" id="theme-dark">Dark</button></div>
+          </article>
+          <article class="card">
+            <h3>Backup</h3>
+            <p class="hint">Export your library and progress as JSON, or restore a previous export.</p>
+            <div class="button-row"><button class="ghost-button" id="backup-export">Export JSON</button><label class="file-button">Restore<input type="file" id="backup-import" accept=".json" hidden></label></div>
+          </article>
+          <article class="card">
+            <h3>Connection</h3>
+            <p class="hint" id="config-status">Checking local configuration…</p>
+            <p class="hint">Copy <code>config.example.json</code> to <code>config.json</code> and add your Trilium URL, ETAPI token and note IDs to enable sync.</p>
+          </article>
+          <article class="card">
+            <h3>Dictionary pack</h3>
+            <p class="hint" id="dictionary-info">Not built yet.</p>
+            <p class="hint">Rebuild offline with <code>python3 scripts/build_dictionary.py</code>, then re-import your notes.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Session -->
+      <section class="view" id="view-session">
+        <header class="page-head">
+          <div><p class="eyebrow">Practice</p><h1>Session</h1><p class="lede" id="session-progress"></p></div>
+          <button class="ghost-button" id="leave-session">Leave</button>
+        </header>
+        <div class="session-stage"><div class="card session-card" id="session-card"></div></div>
+      </section>
+    </main>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
