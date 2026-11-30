@@ -366,26 +366,44 @@ function sourceClass(source) {
   return 'manual';
 }
 
-function definitionSection(item) {
-  const cefr = item.cefr ? `<span class="cefr-badge">${escapeHtml(item.cefr)}</span>` : '';
+function answerRoots(entry) {
+  const roots = new Set([entry.head, entry.key].filter((value) => value && value.length >= 4));
+  const key = entry.key;
+  for (const suffix of ['ly', 'ness', 'ing', 'ed', 'er', 'or', 'ion', 's']) {
+    if (key.length - suffix.length >= 4 && key.endsWith(suffix)) roots.add(key.slice(0, -suffix.length));
+  }
+  return [...roots];
+}
+
+function maskedText(text, entry) {
+  let result = String(text);
+  for (const root of answerRoots(entry)) {
+    result = result.replace(new RegExp(`\\b${escapeRegex(root)}\\w*\\b`, 'gi'), '________');
+  }
+  return result;
+}
+
+function definitionSection(item, entry = null) {
+  const definition = entry ? maskedText(item.definition, entry) : item.definition;
   const examples = (item.examples || []).length
-    ? `<ul class="sense-examples">${item.examples.map((example) => `<li>${escapeHtml(example)}</li>`).join('')}</ul>`
+    ? `<ul class="sense-examples">${item.examples.map((example) => `<li>${escapeHtml(entry ? maskedText(example, entry) : example)}</li>`).join('')}</ul>`
     : '';
+  const cefr = item.cefr ? `<span class="cefr-badge">${escapeHtml(item.cefr)}</span>` : '';
   return `<div class="definition-block ${sourceClass(item.source)}">
     <div class="definition-head">
       <span class="source-badge ${sourceClass(item.source)}">${escapeHtml(item.source)}</span>
       ${item.pos ? `<span class="pos-badge">${escapeHtml(item.pos)}</span>` : ''}
       ${cefr}
     </div>
-    <p class="definition-text">${escapeHtml(item.definition)}</p>
+    <p class="definition-text">${escapeHtml(definition)}</p>
     ${examples}
   </div>`;
 }
 
-function meaningHtml(entry) {
+function meaningHtml(entry, mask = false) {
   const definitions = allDefinitions(entry).slice(0, 2);
   if (!definitions.length) return '<p class="hint">No definition imported — recall it yourself.</p>';
-  return `<div class="definition-list">${definitions.map(definitionSection).join('')}</div>`;
+  return `<div class="definition-list">${definitions.map((item) => definitionSection(item, mask ? entry : null)).join('')}</div>`;
 }
 
 function flashcardFrontHtml(entry) {
@@ -446,9 +464,9 @@ function makeChoices(entry) {
 
 function exampleWithBlank(entry) {
   const candidates = [entry.context, ...allDefinitions(entry).flatMap((item) => item.examples || [])].filter(Boolean);
-  const pattern = new RegExp(`\\b${escapeRegex(entry.head)}\\b`, 'i');
   for (const text of candidates) {
-    if (pattern.test(text)) return text.replace(pattern, '________');
+    const masked = maskedText(text, entry);
+    if (masked !== text) return masked;
   }
   return '';
 }
@@ -473,12 +491,12 @@ function renderSession() {
       ${card.revealed ? gradeButtons() : '<div class="session-actions"><button class="primary-button" data-action="reveal">Reveal meaning</button></div>'}
       ${familyHtml(entry)}`;
   } else if (mode === 'type') {
-    body = `<p class="session-prompt">${meaningHtml(entry)}</p>
+    body = `<div class="session-prompt">${meaningHtml(entry, true)}</div>
       <input class="session-input" id="answer-input" placeholder="Type the word or phrase" autocomplete="off" value="${escapeHtml(card.answer)}" ${card.checked ? 'disabled' : ''}>
       ${card.checked ? `<p class="session-feedback ${card.correct ? 'ok' : 'bad'}">${card.correct ? 'Correct.' : `Answer: ${escapeHtml(entry.head)}`}</p>${gradeButtons()}${familyHtml(entry)}` : '<div class="session-actions"><button class="primary-button" data-action="check">Check</button></div>'}`;
   } else if (mode === 'choice') {
     if (!card.options.length) card.options = makeChoices(entry);
-    body = `<p class="session-prompt">${meaningHtml(entry)}</p>
+    body = `<div class="session-prompt">${meaningHtml(entry, true)}</div>
       <div class="choice-grid">${card.options.map((option, index) => `<button class="choice ${card.checked && option === entry.head ? 'is-correct' : ''} ${card.checked && option !== entry.head && option === card.answer ? 'is-wrong' : ''}" data-choice="${escapeHtml(option)}" ${card.checked ? 'disabled' : ''}>${String.fromCharCode(65 + index)}. ${escapeHtml(option)}</button>`).join('')}</div>
       ${card.checked ? `<p class="session-feedback ${card.correct ? 'ok' : 'bad'}">${card.correct ? 'Correct.' : `Answer: ${escapeHtml(entry.head)}`}</p>${gradeButtons()}${familyHtml(entry)}` : ''}`;
   } else if (mode === 'blank') {
@@ -491,9 +509,9 @@ function renderSession() {
   }
 
   $('#session-card').innerHTML = `
-    <div class="session-pos">${isFlagged(entry) ? 'needs review ·' : ''} ${escapeHtml(entry.family)} · ${mode}</div>
+    <div class="session-pos">${showWord ? `${isFlagged(entry) ? 'needs review · ' : ''}${escapeHtml(entry.family)} · ` : ''}${mode}</div>
     ${showWord ? `<div class="session-word">${escapeHtml(entry.head)}</div>` : ''}
-    <div class="session-pron">${pronunciationHtml(entry)}</div>
+    ${showWord ? `<div class="session-pron">${pronunciationHtml(entry)}</div>` : ''}
     ${body}`;
   bindSessionEvents(card);
 }
