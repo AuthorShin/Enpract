@@ -234,7 +234,7 @@ async function analyze() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: $('#note-text').value, note_name: $('#note-name').value || 'Imported note' }),
     });
-    state.preview = result;
+    state.preview = { ...result.preview, entries: result.entries };
     renderPreview();
     message.textContent = 'Preview ready. Nothing has been saved yet.';
   } catch (error) {
