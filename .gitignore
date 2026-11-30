@@ -18,3 +18,5 @@ fixtures/sample_note.txt
 wordlist.txt
 
 definitions-from-web.json
+
+wordnet-offline.json
