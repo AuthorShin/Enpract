@@ -9,7 +9,6 @@ WORKDIR /app
 COPY engine/ ./engine/
 COPY scripts/ ./scripts/
 COPY web/ ./web/
-COPY vendor/ ./vendor/
 COPY server.py config.example.json README.md ./
 
 EXPOSE 8765

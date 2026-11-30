@@ -1,1 +1,1 @@
-"""Vocabulary trainer engine: note parsing, enrichment and scheduling."""
+"""Vocabulary trainer engine: note parsing and grouping."""

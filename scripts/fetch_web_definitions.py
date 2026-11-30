@@ -177,22 +177,27 @@ def parse_cambridge(page: str) -> tuple[list[dict], list[tuple[str, str]], list[
         })
 
     phonetics: list[tuple[str, str]] = []
+    seen_regions: set[str] = set()
     for match in re.finditer(r'<span class="ipa dipa[^"]*">([^<]+)</span>', page):
-        before = page[max(0, match.start() - 400): match.start()]
+        before = page[max(0, match.start() - 1200): match.start()]
         region = "us" if 'class="us dpron-i' in before else "uk" if 'class="uk dpron-i' in before else ""
         ipa = clean(match.group(1))
-        if ipa and (region, ipa) not in phonetics:
+        if ipa and region and region not in seen_regions:
             phonetics.append((region, ipa))
+            seen_regions.add(region)
 
     audio: list[tuple[str, str]] = []
+    seen_audio: set[str] = set()
     for match in re.finditer(r'<source type="audio/mpeg" src="([^"]+)"', page):
-        before = page[max(0, match.start() - 400): match.start()]
+        before = page[max(0, match.start() - 1200): match.start()]
         region = "us" if 'class="us dpron-i' in before else "uk" if 'class="uk dpron-i' in before else ""
-        if (region, match.group(1)) not in audio:
-            audio.append((region, match.group(1)))
-        if len(audio) >= 3:
+        if not region or region in seen_audio:
+            continue
+        audio.append((region, match.group(1)))
+        seen_audio.add(region)
+        if len(audio) >= 2:
             break
-    return senses, phonetics[:4], audio
+    return senses, phonetics[:2], audio
 
 
 def best_cefr(senses: list[dict]) -> str:

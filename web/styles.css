@@ -167,6 +167,31 @@ select { width: auto; }
 .audio-button { border: 0; background: var(--accent); color: var(--paper); border-radius: 50%; width: 20px; height: 20px; font-size: 9px; display: grid; place-items: center; padding: 0; }
 .session-pron { display: flex; justify-content: center; margin-top: 6px; }
 .session-pron .pronunciation { justify-content: center; }
+.count-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.flashcard-example { font-family: var(--serif); font-size: 1.3rem; line-height: 1.6; max-width: 56ch; margin: 0 auto 22px; }
+.flashcard-back { width: 100%; text-align: left; max-height: 46vh; overflow-y: auto; padding-right: 8px; }
+.pos-group { margin-bottom: 22px; }
+.pos-group h4 { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; color: var(--accent); margin: 0 0 10px; }
+.source-group { margin-bottom: 14px; padding-left: 12px; border-left: 2px solid var(--line); }
+.source-title { display: inline-block; margin-bottom: 8px; }
+.source-badge, .pos-badge, .cefr-badge { display: inline-block; border-radius: 99px; padding: 2px 9px; font-size: 11px; font-weight: 700; margin-right: 6px; }
+.source-badge.mw { background: var(--accent-soft); color: var(--accent); }
+.source-badge.cam { background: var(--sage-soft); color: var(--sage); }
+.source-badge.manual { background: var(--paper); color: var(--muted); }
+.pos-badge { background: var(--paper); color: var(--muted); text-transform: capitalize; }
+.cefr-badge { background: var(--warn-soft); color: var(--warn); }
+.sense-list { list-style: none; padding: 0; margin: 0; }
+.sense-list > li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.sense-list > li:last-child { border-bottom: 0; }
+.sense-definition { display: block; margin-top: 3px; }
+.sense-examples { list-style: none; padding: 6px 0 0 14px; margin: 0; border-left: 1px solid var(--line); }
+.sense-examples li { color: var(--muted); font-size: 13px; font-style: italic; padding: 2px 0; }
+.definition-list { width: 100%; text-align: left; }
+.definition-block { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.definition-block:last-child { border-bottom: 0; }
+.definition-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.definition-text { margin: 0; }
+.definition-block .sense-examples { margin-top: 8px; }
 
 .toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 12px 20px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow); z-index: 10; }
 

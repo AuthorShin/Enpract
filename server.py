@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from engine.enrich import enrich_snapshot
 from engine.parser import html_to_lines, parse_text
 
 ROOT = Path(__file__).resolve().parent
@@ -94,12 +93,12 @@ def sync_from_trilium(config: dict) -> dict:
         else:
             merged[entry["id"]] = entry
 
-    snapshot = enrich_snapshot({
+    snapshot = {
         "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
         "sources": sources,
         "entries": list(merged.values()),
         "flags": [],
-    })
+    }
     DATA.mkdir(parents=True, exist_ok=True)
     SNAPSHOT.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
     return snapshot_meta()
@@ -167,12 +166,12 @@ class Handler(BaseHTTPRequestHandler):
                 entries = payload.get("entries")
                 if not isinstance(entries, list):
                     raise ValueError("entries must be a list")
-                snapshot = enrich_snapshot({
+                snapshot = {
                     "updated_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
                     "sources": payload.get("sources", [{"name": "manual import"}]),
                     "entries": entries,
                     "flags": [],
-                })
+                }
                 DATA.mkdir(parents=True, exist_ok=True)
                 SNAPSHOT.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
                 self._json(200, snapshot_meta())

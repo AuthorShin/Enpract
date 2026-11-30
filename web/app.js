@@ -17,12 +17,19 @@ const state = {
   preview: null,
   definitions: store.get('definitions', {}),
   webDefinitions: {},
-  wordnetPack: {},
   audioById: {},
   audioCounter: 0,
   progress: store.get('progress', {}),
   history: store.get('history', []),
-  settings: store.get('settings', { dailyLimit: 20, theme: 'light', modes: ['flashcard', 'type', 'choice', 'blank'] }),
+  settings: (() => {
+    const saved = store.get('settings', {});
+    return {
+      sessionSize: saved.sessionSize || saved.dailyLimit || 20,
+      newCards: saved.newCards ?? 10,
+      theme: saved.theme || 'light',
+      modes: saved.modes || ['flashcard', 'type', 'choice', 'blank'],
+    };
+  })(),
   session: [],
   sessionIndex: 0,
 };
@@ -45,8 +52,6 @@ async function api(path, options) {
 function entries() { return state.snapshot?.entries ?? []; }
 function isFlagged(entry) { return Boolean(entry.flags?.length || entry.flag_reason); }
 function today() { return new Date().toISOString().slice(0, 10); }
-const SOURCE_LABELS = { wordnet: 'WordNet', wiktionary: 'Wiktionary', family: 'Family' };
-
 function allDefinitions(entry) {
   const result = [];
   if (state.definitions[entry.id]) {
@@ -57,12 +62,6 @@ function allDefinitions(entry) {
     for (const sense of web.mw || []) result.push({ ...sense, source: 'Merriam-Webster' });
     for (const sense of web.cambridge || []) result.push({ ...sense, source: 'Cambridge' });
   }
-  for (const sense of state.wordnetPack[entry.key] || []) {
-    result.push({ ...sense, source: 'WordNet (imported)' });
-  }
-  for (const sense of entry.senses || []) {
-    result.push({ ...sense, source: SOURCE_LABELS[sense.source] || sense.source });
-  }
   return result;
 }
 
@@ -72,16 +71,24 @@ function primaryMeaning(entry) {
 function pronunciationHtml(entry) {
   const web = state.webDefinitions[entry.key];
   if (!web) return '';
-  const cefr = web.cefr ? `<span class="tag">${escapeHtml(web.cefr)}</span>` : '';
-  const items = (web.phonetics || []).slice(0, 3).map((item) => {
+  const seen = new Set();
+  const items = (web.phonetics || []).filter((item) => {
+    const region = (item.region || (item.source === 'Merriam-Webster' ? 'us' : 'uk')).toLowerCase();
+    const key = `${item.source}:${region}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 3).map((item) => {
     const id = `a${state.audioCounter += 1}`;
     if (item.audio) state.audioById[id] = item.audio;
+    const region = (item.region || (item.source === 'Merriam-Webster' ? 'US' : 'UK')).toUpperCase();
+    const label = item.source === 'Merriam-Webster' ? 'MW · US' : `${item.source} · ${region}`;
     const ipa = item.ipa ? `/${escapeHtml(item.ipa)}/` : '';
-    const button = item.audio ? `<button class="audio-button" data-audio="${id}" title="Play ${escapeHtml(item.source)} pronunciation">▶</button>` : '';
-    return `<span class="phonetic">${ipa}${button}<small>${escapeHtml(item.source)}${item.region ? ` · ${escapeHtml(item.region)}` : ''}</small></span>`;
+    const button = item.audio ? `<button class="audio-button" data-audio="${id}" title="Play ${escapeHtml(label)} pronunciation">▶</button>` : '';
+    return `<span class="phonetic">${ipa}${button}<small>${escapeHtml(label)}</small></span>`;
   }).join('');
-  if (!cefr && !items) return '';
-  return `<div class="pronunciation">${cefr}${items}</div>`;
+  if (!items) return '';
+  return `<div class="pronunciation">${items}</div>`;
 }
 
 document.addEventListener('click', (event) => {
@@ -155,9 +162,17 @@ function buildQueue() {
     if (!progress) { fresh.push(entry); continue; }
     if ((progress.due || progress.last || '0000-00-00') <= date) overdue.push(entry);
   }
+  const size = Math.max(1, state.settings.sessionSize || 20);
+  const newCap = Math.max(0, Math.min(state.settings.newCards ?? 10, size));
+  const queue = [...overdue.slice(0, size - newCap), ...fresh.slice(0, newCap)];
+  const used = new Set(queue.map((entry) => entry.id));
+  for (const entry of [...overdue, ...fresh]) {
+    if (queue.length >= size) break;
+    if (!used.has(entry.id)) { queue.push(entry); used.add(entry.id); }
+  }
   const selected = (state.settings.modes || []).filter((mode) => mode !== 'read');
   const modes = selected.length ? selected : ['flashcard'];
-  return [...overdue, ...fresh].slice(0, state.settings.dailyLimit).map((entry, index) => ({
+  return queue.map((entry, index) => ({
     entry,
     mode: modes[index % modes.length],
     revealed: false,
@@ -176,14 +191,15 @@ function renderDashboard() {
   const now = new Date();
   $('#today-date').textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   $('#greeting').textContent = now.getHours() < 12 ? 'Good morning.' : now.getHours() < 18 ? 'Good afternoon.' : 'Good evening.';
-  const due = dueEntries();
-  const target = state.settings.dailyLimit;
-  const shown = Math.min(due.length, target);
-  $('#goal-number').textContent = shown;
+  const target = state.settings.sessionSize || 20;
+  const queue = buildQueue();
+  const reviewCount = queue.filter((card) => Boolean(state.progress[card.entry.id])).length;
+  const newCount = queue.length - reviewCount;
+  $('#goal-number').textContent = queue.length;
   $('#goal-target').textContent = target;
-  $('#goal-ring').style.setProperty('--p', target ? Math.round((shown / target) * 100) : 0);
+  $('#goal-ring').style.setProperty('--p', Math.round((queue.length / target) * 100));
   $('#goal-ring').closest('.hero-card').querySelector('#hero-status').textContent = entries().length
-    ? `${due.length} words are waiting for you. Practice a little, then come back tomorrow.`
+    ? `${reviewCount} reviews + ${newCount} new — ${queue.length} of ${target} cards for today.`
     : 'No notes loaded yet. Import a note to begin.';
   $('#start-session').disabled = !entries().length;
   $('#streak-value').textContent = streak();
@@ -215,11 +231,10 @@ function renderLibrary() {
   $('#library-body').innerHTML = rows.length
     ? rows.slice(0, 400).map((entry) => {
         const meaning = primaryMeaning(entry);
-        const senseCount = entry.senses?.length || 0;
         const web = state.webDefinitions[entry.key];
         const status = isFlagged(entry)
           ? `<span class="tag warn">flagged</span>`
-          : web ? `<span class="tag">web</span>` : senseCount ? `<span class="tag">${senseCount} sense${senseCount > 1 ? 's' : ''}</span>` : `<span class="tag">self-rating</span>`;
+          : web ? `<span class="tag">web</span>` : `<span class="tag">self-rating</span>`;
         const extras = [
           entry.occurrences > 1 ? `${entry.occurrences}× in notes` : '',
           meaning ? escapeHtml(meaning) : '',
@@ -249,7 +264,7 @@ function renderFlagged() {
           <button class="ghost-button" data-save="${escapeHtml(entry.id)}">Save</button>
         </div>`;
       }).join('')
-    : '<div class="card"><p class="hint">Nothing flagged. Words without a dictionary meaning will show up here after enrichment is enabled.</p></div>';
+    : '<div class="card"><p class="hint">Nothing flagged. Words that need a human check will show up here.</p></div>';
 }
 
 function renderPreview() {
@@ -342,19 +357,67 @@ function shuffle(items) {
 }
 
 function acceptAnswers(entry) {
-  const answers = new Set([entry.key]);
-  for (const sense of entry.senses || []) {
-    if (sense.derived_from) answers.add(normalizedAnswer(sense.derived_from));
-  }
-  return answers;
+  return new Set([entry.key, normalizedAnswer(entry.head)]);
+}
+
+function sourceClass(source) {
+  if (source === 'Merriam-Webster') return 'mw';
+  if (source === 'Cambridge') return 'cam';
+  return 'manual';
+}
+
+function definitionSection(item) {
+  const cefr = item.cefr ? `<span class="cefr-badge">${escapeHtml(item.cefr)}</span>` : '';
+  const examples = (item.examples || []).length
+    ? `<ul class="sense-examples">${item.examples.map((example) => `<li>${escapeHtml(example)}</li>`).join('')}</ul>`
+    : '';
+  return `<div class="definition-block ${sourceClass(item.source)}">
+    <div class="definition-head">
+      <span class="source-badge ${sourceClass(item.source)}">${escapeHtml(item.source)}</span>
+      ${item.pos ? `<span class="pos-badge">${escapeHtml(item.pos)}</span>` : ''}
+      ${cefr}
+    </div>
+    <p class="definition-text">${escapeHtml(item.definition)}</p>
+    ${examples}
+  </div>`;
 }
 
 function meaningHtml(entry) {
-  const definitions = allDefinitions(entry).slice(0, 4);
-  if (definitions.length) {
-    return definitions.map((item) => `<div><b>${escapeHtml(item.source)}${item.pos ? ` · ${escapeHtml(item.pos)}` : ''}.</b> ${escapeHtml(item.definition)}${item.examples?.length ? `<div class="stat-note"><em>${escapeHtml(item.examples[0])}</em></div>` : ''}</div>`).join('');
+  const definitions = allDefinitions(entry).slice(0, 2);
+  if (!definitions.length) return '<p class="hint">No definition imported — recall it yourself.</p>';
+  return `<div class="definition-list">${definitions.map(definitionSection).join('')}</div>`;
+}
+
+function flashcardFrontHtml(entry) {
+  const candidates = allDefinitions(entry).flatMap((item) => item.examples || []);
+  const pattern = new RegExp(`\\b${escapeRegex(entry.head)}\\b`, 'i');
+  const example = candidates.find((text) => pattern.test(text)) || candidates[0] || entry.context || '';
+  if (!example) return '<div class="flashcard-example hint">No example available — reveal the definitions.</div>';
+  return `<div class="flashcard-example">${highlightWords(example, [entry.head])}</div>`;
+}
+
+function flashcardBackHtml(entry) {
+  const definitions = allDefinitions(entry);
+  if (!definitions.length) return '<p class="hint">No definition imported — rate from memory.</p>';
+  const byPos = new Map();
+  for (const item of definitions) {
+    const key = (item.pos || 'other').toLowerCase();
+    if (!byPos.has(key)) byPos.set(key, []);
+    byPos.get(key).push(item);
   }
-  return escapeHtml(entry.context || 'No dictionary meaning — recall it yourself and grade honestly.');
+  return `<div class="flashcard-back">${[...byPos].map(([pos, items]) => {
+    const bySource = new Map();
+    for (const item of items) {
+      if (!bySource.has(item.source)) bySource.set(item.source, []);
+      bySource.get(item.source).push(item);
+    }
+    return `<div class="pos-group"><h4>${pos === 'other' ? 'General' : escapeHtml(pos)}</h4>
+      ${[...bySource].map(([source, senses]) => `<div class="source-group">
+        <div class="source-title source-badge ${sourceClass(source)}">${escapeHtml(source)}</div>
+        <ul class="sense-list">${senses.map((sense) => `<li>${sense.cefr ? `<span class="cefr-badge">${escapeHtml(sense.cefr)}</span>` : ''}<span class="sense-definition">${escapeHtml(sense.definition)}</span>${(sense.examples || []).length ? `<ul class="sense-examples">${sense.examples.map((example) => `<li>${escapeHtml(example)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>
+      </div>`).join('')}
+    </div>`;
+  }).join('')}</div>`;
 }
 
 function familyHtml(entry) {
@@ -374,15 +437,15 @@ function gradeButtons() {
 function makeChoices(entry) {
   const pool = entries().filter((item) => item.id !== entry.id
     && item.family !== entry.family
-    && ((item.senses || []).length || state.definitions[item.id] || item.context));
-  const pos = entry.senses?.[0]?.pos;
-  const samePos = pool.filter((item) => item.senses?.[0]?.pos === pos);
+    && (allDefinitions(item).length > 0 || item.context));
+  const pos = allDefinitions(entry)[0]?.pos;
+  const samePos = pool.filter((item) => allDefinitions(item)[0]?.pos === pos);
   const source = samePos.length >= 3 ? samePos : pool;
   return shuffle([entry.head, ...shuffle(source).slice(0, 3).map((item) => item.head)]);
 }
 
 function exampleWithBlank(entry) {
-  const candidates = [entry.context, ...(entry.senses || []).flatMap((sense) => sense.examples || [])].filter(Boolean);
+  const candidates = [entry.context, ...allDefinitions(entry).flatMap((item) => item.examples || [])].filter(Boolean);
   const pattern = new RegExp(`\\b${escapeRegex(entry.head)}\\b`, 'i');
   for (const text of candidates) {
     if (pattern.test(text)) return text.replace(pattern, '________');
@@ -399,13 +462,14 @@ function renderSession() {
     return;
   }
   const entry = card.entry;
-  const hasMeaning = Boolean((entry.senses || []).length || state.definitions[entry.id] || entry.context);
+  const hasMeaning = allDefinitions(entry).length > 0 || Boolean(entry.context);
   const mode = hasMeaning ? card.mode : 'flashcard';
   const showWord = mode === 'flashcard';
   let body = '';
 
   if (mode === 'flashcard') {
-    body = `<div class="session-answer${card.revealed ? '' : ' is-hidden'}">${meaningHtml(entry)}</div>
+    body = `${flashcardFrontHtml(entry)}
+      <div class="session-answer${card.revealed ? '' : ' is-hidden'}">${flashcardBackHtml(entry)}</div>
       ${card.revealed ? gradeButtons() : '<div class="session-actions"><button class="primary-button" data-action="reveal">Reveal meaning</button></div>'}
       ${familyHtml(entry)}`;
   } else if (mode === 'type') {
@@ -523,12 +587,8 @@ async function loadSnapshot() {
   renderDashboard();
   renderLibrary();
   renderFlagged();
-  const dictionary = state.snapshot?.dictionary;
   const webCount = Object.keys(state.webDefinitions).length;
-  const wordnetCount = Object.keys(state.wordnetPack).length;
-  $('#dictionary-info').textContent = (dictionary
-    ? `${dictionary.resolved} words defined as of ${dictionary.generated_at}. Sources: ${dictionary.attributions.map((item) => `${item.name} (${item.license})`).join(', ')}.`
-    : 'No generated pack yet.') + ` ${webCount} locally imported web definitions, ${wordnetCount} imported WordNet entries.`;
+  $('#dictionary-info').textContent = `Meanings come from your imported Merriam-Webster / Cambridge definitions. ${webCount} definitions stored locally.`;
 }
 
 $('#analyze').addEventListener('click', analyze);
@@ -549,17 +609,20 @@ $('#export-flags').addEventListener('click', () => {
   const flagged = entries().filter(isFlagged).map((entry) => ({ ...entry, my_meaning: state.definitions[entry.id] || '' }));
   exportJson('lexicon-flagged.json', flagged);
 });
-$('#daily-limit').addEventListener('input', (event) => {
-  state.settings.dailyLimit = Number(event.target.value);
-  $('#limit-value').textContent = event.target.value;
+function updateCountSettings() {
+  state.settings.sessionSize = Math.max(1, Number($('#session-size').value) || 20);
+  state.settings.newCards = Math.max(0, Math.min(Number($('#new-cards').value) || 0, state.settings.sessionSize));
+  $('#new-cards').value = state.settings.newCards;
   store.set('settings', state.settings);
   renderDashboard();
-});
-$('#limit-value').textContent = state.settings.dailyLimit;
-$('#daily-limit').value = state.settings.dailyLimit;
+}
+$('#session-size').addEventListener('change', updateCountSettings);
+$('#new-cards').addEventListener('change', updateCountSettings);
+$('#session-size').value = state.settings.sessionSize;
+$('#new-cards').value = state.settings.newCards;
 $('#backup-export').addEventListener('click', () => exportJson('lexicon-backup.json', {
   snapshot: state.snapshot, definitions: state.definitions, webDefinitions: state.webDefinitions,
-  wordnetPack: state.wordnetPack, progress: state.progress, history: state.history, settings: state.settings,
+  progress: state.progress, history: state.history, settings: state.settings,
 }));
 $('#backup-import').addEventListener('change', async (event) => {
   const file = event.target.files[0];
@@ -570,13 +633,11 @@ $('#backup-import').addEventListener('change', async (event) => {
     state.snapshot = data.snapshot;
     state.definitions = data.definitions || {};
     state.webDefinitions = data.webDefinitions || {};
-    state.wordnetPack = data.wordnetPack || {};
     state.progress = data.progress || {};
     state.history = data.history || [];
     state.settings = data.settings || state.settings;
     store.set('definitions', state.definitions);
     await idbSet('webDefinitions', state.webDefinitions);
-    await idbSet('wordnetPack', state.wordnetPack);
     store.set('progress', state.progress);
     store.set('history', state.history);
     store.set('settings', state.settings);
@@ -602,25 +663,6 @@ $('#definitions-file').addEventListener('change', async (event) => {
     toast('Definitions imported on this device.');
   } catch (error) {
     status.textContent = `Could not read definitions: ${error.message}`;
-  }
-});
-
-$('#wordnet-file').addEventListener('change', async (event) => {
-  const file = event.target.files[0];
-  const status = $('#definitions-status');
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    const words = data.words || data;
-    if (!words || typeof words !== 'object') throw new Error('not a WordNet file');
-    state.wordnetPack = words;
-    await idbSet('wordnetPack', words);
-    status.textContent = `Loaded ${Object.keys(words).length} WordNet entries locally.`;
-    renderLibrary();
-    renderFlagged();
-    toast('WordNet pack imported on this device.');
-  } catch (error) {
-    status.textContent = `Could not read WordNet file: ${error.message}`;
   }
 });
 
@@ -745,8 +787,7 @@ $('#read-aloud').addEventListener('click', () => {
 
 async function init() {
   state.webDefinitions = await idbGet('webDefinitions', {});
-  state.wordnetPack = await idbGet('wordnetPack', {});
-  $('#definitions-status').textContent = `Loaded ${Object.keys(state.webDefinitions).length} web definitions and ${Object.keys(state.wordnetPack).length} WordNet entries locally.`;
+  $('#definitions-status').textContent = `Loaded ${Object.keys(state.webDefinitions).length} web definitions locally.`;
   const savedModes = state.settings.modes || ['flashcard', 'type', 'choice', 'blank'];
   $$('.chip[data-mode]').forEach((chip) => chip.classList.toggle('is-on', savedModes.includes(chip.dataset.mode)));
   await loadSnapshot();
