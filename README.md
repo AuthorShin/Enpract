@@ -87,7 +87,23 @@ PY
 python3 scripts/fetch_web_definitions.py
 ```
 
-This writes `definitions-from-web.json` (gitignored, Merriam-Webster first, Cambridge second). In the app's **Import** view choose **Import definitions JSON** and select that file. Definitions are stored in browser `localStorage` and labeled by source.
+This writes `definitions-from-web.json` (gitignored, Merriam-Webster first, Cambridge second). In the app's **Import** view choose **Import definitions JSON** and select that file. It contains, per word:
+
+- definitions with example sentences from both dictionaries
+- **CEFR level** where Cambridge provides one (A1–C2)
+- **phonetics (IPA)** and embedded **audio pronunciation** (data URIs, so playback works offline)
+
+Imported packs are stored in IndexedDB and labeled by source. Fetched pages and audio are cached under `/tmp/opencode/dictpages` so re-running avoids repeat requests.
+
+### WordNet pack
+
+A standalone, fully offline WordNet export can be generated without network access:
+
+```bash
+python3 scripts/export_wordnet.py
+```
+
+This writes `wordnet-offline.json` (gitignored) with every sense, definition, example, synonym and part of speech for your words. Import it with **Import WordNet JSON** in the app. It is merged ahead of the built-in generated pack.
 
 ## Flagged words
 

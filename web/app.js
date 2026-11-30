@@ -1,4 +1,6 @@
 // Lexicon — local vocabulary trainer UI
+import { idbGet, idbSet } from './idb.js';
+
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
@@ -14,7 +16,10 @@ const state = {
   snapshot: null,
   preview: null,
   definitions: store.get('definitions', {}),
-  webDefinitions: store.get('webDefinitions', {}),
+  webDefinitions: {},
+  wordnetPack: {},
+  audioById: {},
+  audioCounter: 0,
   progress: store.get('progress', {}),
   history: store.get('history', []),
   settings: store.get('settings', { dailyLimit: 20, theme: 'light', modes: ['flashcard', 'type', 'choice', 'blank'] }),
@@ -52,6 +57,9 @@ function allDefinitions(entry) {
     for (const sense of web.mw || []) result.push({ ...sense, source: 'Merriam-Webster' });
     for (const sense of web.cambridge || []) result.push({ ...sense, source: 'Cambridge' });
   }
+  for (const sense of state.wordnetPack[entry.key] || []) {
+    result.push({ ...sense, source: 'WordNet (imported)' });
+  }
   for (const sense of entry.senses || []) {
     result.push({ ...sense, source: SOURCE_LABELS[sense.source] || sense.source });
   }
@@ -61,6 +69,28 @@ function allDefinitions(entry) {
 function primaryMeaning(entry) {
   return allDefinitions(entry)[0]?.definition || entry.context || '';
 }
+function pronunciationHtml(entry) {
+  const web = state.webDefinitions[entry.key];
+  if (!web) return '';
+  const cefr = web.cefr ? `<span class="tag">${escapeHtml(web.cefr)}</span>` : '';
+  const items = (web.phonetics || []).slice(0, 3).map((item) => {
+    const id = `a${state.audioCounter += 1}`;
+    if (item.audio) state.audioById[id] = item.audio;
+    const ipa = item.ipa ? `/${escapeHtml(item.ipa)}/` : '';
+    const button = item.audio ? `<button class="audio-button" data-audio="${id}" title="Play ${escapeHtml(item.source)} pronunciation">▶</button>` : '';
+    return `<span class="phonetic">${ipa}${button}<small>${escapeHtml(item.source)}${item.region ? ` · ${escapeHtml(item.region)}` : ''}</small></span>`;
+  }).join('');
+  if (!cefr && !items) return '';
+  return `<div class="pronunciation">${cefr}${items}</div>`;
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-audio]');
+  if (!button) return;
+  const source = state.audioById[button.dataset.audio];
+  if (source) new Audio(source).play();
+});
+
 function reasonText(reason) {
   return ({
     no_offline_definition: 'No offline dictionary could define this. Add a meaning you trust.',
@@ -195,7 +225,7 @@ function renderLibrary() {
           meaning ? escapeHtml(meaning) : '',
           entry.context ? `“${escapeHtml(entry.context)}”` : '',
         ].filter(Boolean).join(' · ');
-        return `<tr><td class="word">${escapeHtml(entry.head)}<div class="stat-note">${extras}</div></td><td>${escapeHtml(entry.family)}</td><td>${escapeHtml(entry.source_note || '')} · line ${entry.source_line}</td><td>${status}</td></tr>`;
+        return `<tr><td class="word">${escapeHtml(entry.head)}<div class="stat-note">${extras}</div>${pronunciationHtml(entry)}</td><td>${escapeHtml(entry.family)}</td><td>${escapeHtml(entry.source_note || '')} · line ${entry.source_line}</td><td>${status}</td></tr>`;
       }).join('')
     : '<tr><td colspan="4" class="empty">No matching entries.</td></tr>';
 }
@@ -214,7 +244,7 @@ function renderFlagged() {
           ? `<p><em>${escapeHtml(first.definition)}</em> — ${escapeHtml(first.source)}</p>`
           : '';
         return `<div class="card flagged-row">
-          <div><div class="word">${escapeHtml(entry.head)}</div><p>${escapeHtml(reason)} · ${escapeHtml(entry.family)}</p>${suggestion}</div>
+          <div><div class="word">${escapeHtml(entry.head)}</div><p>${escapeHtml(reason)} · ${escapeHtml(entry.family)}</p>${suggestion}${pronunciationHtml(entry)}</div>
           <input data-define="${escapeHtml(entry.id)}" value="${escapeHtml(state.definitions[entry.id] || '')}" placeholder="Add a meaning you trust (optional)">
           <button class="ghost-button" data-save="${escapeHtml(entry.id)}">Save</button>
         </div>`;
@@ -399,6 +429,7 @@ function renderSession() {
   $('#session-card').innerHTML = `
     <div class="session-pos">${isFlagged(entry) ? 'needs review ·' : ''} ${escapeHtml(entry.family)} · ${mode}</div>
     ${showWord ? `<div class="session-word">${escapeHtml(entry.head)}</div>` : ''}
+    <div class="session-pron">${pronunciationHtml(entry)}</div>
     ${body}`;
   bindSessionEvents(card);
 }
@@ -494,9 +525,10 @@ async function loadSnapshot() {
   renderFlagged();
   const dictionary = state.snapshot?.dictionary;
   const webCount = Object.keys(state.webDefinitions).length;
+  const wordnetCount = Object.keys(state.wordnetPack).length;
   $('#dictionary-info').textContent = (dictionary
     ? `${dictionary.resolved} words defined as of ${dictionary.generated_at}. Sources: ${dictionary.attributions.map((item) => `${item.name} (${item.license})`).join(', ')}.`
-    : 'No generated pack yet.') + ` ${webCount} locally imported web definitions.`;
+    : 'No generated pack yet.') + ` ${webCount} locally imported web definitions, ${wordnetCount} imported WordNet entries.`;
 }
 
 $('#analyze').addEventListener('click', analyze);
@@ -527,7 +559,7 @@ $('#limit-value').textContent = state.settings.dailyLimit;
 $('#daily-limit').value = state.settings.dailyLimit;
 $('#backup-export').addEventListener('click', () => exportJson('lexicon-backup.json', {
   snapshot: state.snapshot, definitions: state.definitions, webDefinitions: state.webDefinitions,
-  progress: state.progress, history: state.history, settings: state.settings,
+  wordnetPack: state.wordnetPack, progress: state.progress, history: state.history, settings: state.settings,
 }));
 $('#backup-import').addEventListener('change', async (event) => {
   const file = event.target.files[0];
@@ -538,11 +570,13 @@ $('#backup-import').addEventListener('change', async (event) => {
     state.snapshot = data.snapshot;
     state.definitions = data.definitions || {};
     state.webDefinitions = data.webDefinitions || {};
+    state.wordnetPack = data.wordnetPack || {};
     state.progress = data.progress || {};
     state.history = data.history || [];
     state.settings = data.settings || state.settings;
     store.set('definitions', state.definitions);
-    store.set('webDefinitions', state.webDefinitions);
+    await idbSet('webDefinitions', state.webDefinitions);
+    await idbSet('wordnetPack', state.wordnetPack);
     store.set('progress', state.progress);
     store.set('history', state.history);
     store.set('settings', state.settings);
@@ -561,13 +595,32 @@ $('#definitions-file').addEventListener('change', async (event) => {
     const words = data.words || data;
     if (!words || typeof words !== 'object') throw new Error('not a definitions file');
     state.webDefinitions = words;
-    store.set('webDefinitions', words);
+    await idbSet('webDefinitions', words);
     status.textContent = `Loaded ${Object.keys(words).length} definitions locally.`;
     renderLibrary();
     renderFlagged();
     toast('Definitions imported on this device.');
   } catch (error) {
     status.textContent = `Could not read definitions: ${error.message}`;
+  }
+});
+
+$('#wordnet-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  const status = $('#definitions-status');
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const words = data.words || data;
+    if (!words || typeof words !== 'object') throw new Error('not a WordNet file');
+    state.wordnetPack = words;
+    await idbSet('wordnetPack', words);
+    status.textContent = `Loaded ${Object.keys(words).length} WordNet entries locally.`;
+    renderLibrary();
+    renderFlagged();
+    toast('WordNet pack imported on this device.');
+  } catch (error) {
+    status.textContent = `Could not read WordNet file: ${error.message}`;
   }
 });
 
@@ -645,7 +698,7 @@ function generateReading() {
   const html = paragraphs.map((paragraph) => `<p>${highlightWords(paragraph, words)}</p>`).join('');
   const glossaryHtml = chosen.map((entry) => {
     const first = allDefinitions(entry)[0];
-    return `<div><b>${escapeHtml(entry.head)}</b>${first?.pos ? ` <span class="tag">${escapeHtml(first.pos)}</span>` : ''}<div>${escapeHtml(first?.definition || entry.context || '')}</div>${first?.source ? `<div class="stat-note">${escapeHtml(first.source)}</div>` : ''}</div>`;
+    return `<div><b>${escapeHtml(entry.head)}</b>${first?.pos ? ` <span class="tag">${escapeHtml(first.pos)}</span>` : ''}<div>${escapeHtml(first?.definition || entry.context || '')}</div>${first?.source ? `<div class="stat-note">${escapeHtml(first.source)}</div>` : ''}${pronunciationHtml(entry)}</div>`;
   }).join('');
   $('#reading-text').innerHTML = html;
   $('#reading-glossary').innerHTML = glossaryHtml;
@@ -691,6 +744,9 @@ $('#read-aloud').addEventListener('click', () => {
 });
 
 async function init() {
+  state.webDefinitions = await idbGet('webDefinitions', {});
+  state.wordnetPack = await idbGet('wordnetPack', {});
+  $('#definitions-status').textContent = `Loaded ${Object.keys(state.webDefinitions).length} web definitions and ${Object.keys(state.wordnetPack).length} WordNet entries locally.`;
   const savedModes = state.settings.modes || ['flashcard', 'type', 'choice', 'blank'];
   $$('.chip[data-mode]').forEach((chip) => chip.classList.toggle('is-on', savedModes.includes(chip.dataset.mode)));
   await loadSnapshot();
