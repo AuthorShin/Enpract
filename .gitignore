@@ -14,3 +14,7 @@ id_*
 # Personal note data — regenerate locally after import
 web/data/
 fixtures/sample_note.txt
+
+wordlist.txt
+
+definitions-from-web.json

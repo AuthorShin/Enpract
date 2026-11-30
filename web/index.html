@@ -144,6 +144,10 @@
               <button class="primary-button" id="analyze">Analyze note <span>→</span></button>
               <button class="ghost-button" id="sync-trilium">Sync from Trilium</button>
             </div>
+            <div class="button-row">
+              <label class="file-button">Import definitions JSON<input type="file" id="definitions-file" accept=".json" hidden></label>
+              <span class="hint" id="definitions-status"></span>
+            </div>
             <p class="hint" id="import-message"></p>
           </article>
           <article class="card preview-card" id="preview-card">

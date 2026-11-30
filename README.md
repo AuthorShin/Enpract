@@ -74,6 +74,21 @@ The result is `web/data/dictionary.json`, trimmed to your words. The app never f
 
 Rebuild the pack and re-import your notes after changing the dictionary.
 
+## Web definitions (local file)
+
+You can fetch definitions from public dictionary pages once and import the resulting JSON, keeping the app itself offline. The fetcher and its output never enter git or the Docker image.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+words = ["Ubiquitous", "Freudian slip"]  # your list, one per line
+Path("wordlist.txt").write_text("\n".join(words) + "\n")
+PY
+python3 scripts/fetch_web_definitions.py
+```
+
+This writes `definitions-from-web.json` (gitignored, Merriam-Webster first, Cambridge second). In the app's **Import** view choose **Import definitions JSON** and select that file. Definitions are stored in browser `localStorage` and labeled by source.
+
 ## Flagged words
 
 An entry is flagged when no offline source can define it, or when a meaning came from Wiktionary/a family member and needs verification. Flagged entries stay in daily practice as **self-rating** cards. The **Flagged** view lets you add a meaning by hand (stored in the browser) or export the list as JSON for checking elsewhere.

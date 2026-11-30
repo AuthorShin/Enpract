@@ -14,6 +14,7 @@ const state = {
   snapshot: null,
   preview: null,
   definitions: store.get('definitions', {}),
+  webDefinitions: store.get('webDefinitions', {}),
   progress: store.get('progress', {}),
   history: store.get('history', []),
   settings: store.get('settings', { dailyLimit: 20, theme: 'light', modes: ['flashcard', 'type', 'choice', 'blank'] }),
@@ -39,11 +40,26 @@ async function api(path, options) {
 function entries() { return state.snapshot?.entries ?? []; }
 function isFlagged(entry) { return Boolean(entry.flags?.length || entry.flag_reason); }
 function today() { return new Date().toISOString().slice(0, 10); }
+const SOURCE_LABELS = { wordnet: 'WordNet', wiktionary: 'Wiktionary', family: 'Family' };
+
+function allDefinitions(entry) {
+  const result = [];
+  if (state.definitions[entry.id]) {
+    result.push({ source: 'My meaning', pos: '', definition: state.definitions[entry.id], examples: [] });
+  }
+  const web = state.webDefinitions[entry.key];
+  if (web) {
+    for (const sense of web.mw || []) result.push({ ...sense, source: 'Merriam-Webster' });
+    for (const sense of web.cambridge || []) result.push({ ...sense, source: 'Cambridge' });
+  }
+  for (const sense of entry.senses || []) {
+    result.push({ ...sense, source: SOURCE_LABELS[sense.source] || sense.source });
+  }
+  return result;
+}
+
 function primaryMeaning(entry) {
-  if (state.definitions[entry.id]) return state.definitions[entry.id];
-  const sense = entry.senses?.[0];
-  if (sense) return `${sense.pos ? `${sense.pos}. ` : ''}${sense.definition}`;
-  return entry.context || '';
+  return allDefinitions(entry)[0]?.definition || entry.context || '';
 }
 function reasonText(reason) {
   return ({
@@ -170,9 +186,10 @@ function renderLibrary() {
     ? rows.slice(0, 400).map((entry) => {
         const meaning = primaryMeaning(entry);
         const senseCount = entry.senses?.length || 0;
+        const web = state.webDefinitions[entry.key];
         const status = isFlagged(entry)
           ? `<span class="tag warn">flagged</span>`
-          : senseCount ? `<span class="tag">${senseCount} sense${senseCount > 1 ? 's' : ''}</span>` : `<span class="tag">self-rating</span>`;
+          : web ? `<span class="tag">web</span>` : senseCount ? `<span class="tag">${senseCount} sense${senseCount > 1 ? 's' : ''}</span>` : `<span class="tag">self-rating</span>`;
         const extras = [
           entry.occurrences > 1 ? `${entry.occurrences}× in notes` : '',
           meaning ? escapeHtml(meaning) : '',
@@ -192,8 +209,9 @@ function renderFlagged() {
   $('#flagged-list').innerHTML = flagged.length
     ? flagged.map((entry) => {
         const reason = reasonText(entry.flag_reason || (entry.flags || []).join(', ').replaceAll('_', ' '));
-        const suggestion = entry.senses?.[0]
-          ? `<p><em>${escapeHtml(entry.senses[0].definition)}</em> — ${escapeHtml(entry.senses[0].source)}</p>`
+        const first = allDefinitions(entry)[0];
+        const suggestion = first
+          ? `<p><em>${escapeHtml(first.definition)}</em> — ${escapeHtml(first.source)}</p>`
           : '';
         return `<div class="card flagged-row">
           <div><div class="word">${escapeHtml(entry.head)}</div><p>${escapeHtml(reason)} · ${escapeHtml(entry.family)}</p>${suggestion}</div>
@@ -302,11 +320,11 @@ function acceptAnswers(entry) {
 }
 
 function meaningHtml(entry) {
-  const senses = (entry.senses || []).slice(0, 3);
-  if (senses.length) {
-    return senses.map((sense) => `<div><b>${escapeHtml(sense.pos || '')}.</b> ${escapeHtml(sense.definition)}${sense.examples?.length ? `<div class="stat-note"><em>${escapeHtml(sense.examples[0])}</em></div>` : ''}</div>`).join('');
+  const definitions = allDefinitions(entry).slice(0, 4);
+  if (definitions.length) {
+    return definitions.map((item) => `<div><b>${escapeHtml(item.source)}${item.pos ? ` · ${escapeHtml(item.pos)}` : ''}.</b> ${escapeHtml(item.definition)}${item.examples?.length ? `<div class="stat-note"><em>${escapeHtml(item.examples[0])}</em></div>` : ''}</div>`).join('');
   }
-  return escapeHtml(state.definitions[entry.id] || entry.context || 'No dictionary meaning — recall it yourself and grade honestly.');
+  return escapeHtml(entry.context || 'No dictionary meaning — recall it yourself and grade honestly.');
 }
 
 function familyHtml(entry) {
@@ -475,9 +493,10 @@ async function loadSnapshot() {
   renderLibrary();
   renderFlagged();
   const dictionary = state.snapshot?.dictionary;
-  $('#dictionary-info').textContent = dictionary
+  const webCount = Object.keys(state.webDefinitions).length;
+  $('#dictionary-info').textContent = (dictionary
     ? `${dictionary.resolved} words defined as of ${dictionary.generated_at}. Sources: ${dictionary.attributions.map((item) => `${item.name} (${item.license})`).join(', ')}.`
-    : 'Not built yet.';
+    : 'No generated pack yet.') + ` ${webCount} locally imported web definitions.`;
 }
 
 $('#analyze').addEventListener('click', analyze);
@@ -507,8 +526,8 @@ $('#daily-limit').addEventListener('input', (event) => {
 $('#limit-value').textContent = state.settings.dailyLimit;
 $('#daily-limit').value = state.settings.dailyLimit;
 $('#backup-export').addEventListener('click', () => exportJson('lexicon-backup.json', {
-  snapshot: state.snapshot, definitions: state.definitions, progress: state.progress,
-  history: state.history, settings: state.settings,
+  snapshot: state.snapshot, definitions: state.definitions, webDefinitions: state.webDefinitions,
+  progress: state.progress, history: state.history, settings: state.settings,
 }));
 $('#backup-import').addEventListener('change', async (event) => {
   const file = event.target.files[0];
@@ -518,10 +537,12 @@ $('#backup-import').addEventListener('change', async (event) => {
     if (!data.snapshot) throw new Error('not a Lexicon backup');
     state.snapshot = data.snapshot;
     state.definitions = data.definitions || {};
+    state.webDefinitions = data.webDefinitions || {};
     state.progress = data.progress || {};
     state.history = data.history || [];
     state.settings = data.settings || state.settings;
     store.set('definitions', state.definitions);
+    store.set('webDefinitions', state.webDefinitions);
     store.set('progress', state.progress);
     store.set('history', state.history);
     store.set('settings', state.settings);
@@ -529,6 +550,25 @@ $('#backup-import').addEventListener('change', async (event) => {
     await loadSnapshot();
     toast('Backup restored.');
   } catch (error) { toast(`Restore failed: ${error.message}`); }
+});
+
+$('#definitions-file').addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  const status = $('#definitions-status');
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const words = data.words || data;
+    if (!words || typeof words !== 'object') throw new Error('not a definitions file');
+    state.webDefinitions = words;
+    store.set('webDefinitions', words);
+    status.textContent = `Loaded ${Object.keys(words).length} definitions locally.`;
+    renderLibrary();
+    renderFlagged();
+    toast('Definitions imported on this device.');
+  } catch (error) {
+    status.textContent = `Could not read definitions: ${error.message}`;
+  }
 });
 
 $('#note-file').addEventListener('change', async (event) => {
@@ -604,8 +644,8 @@ function generateReading() {
 
   const html = paragraphs.map((paragraph) => `<p>${highlightWords(paragraph, words)}</p>`).join('');
   const glossaryHtml = chosen.map((entry) => {
-    const sense = entry.senses?.[0];
-    return `<div><b>${escapeHtml(entry.head)}</b>${sense?.pos ? ` <span class="tag">${escapeHtml(sense.pos)}</span>` : ''}<div>${escapeHtml(state.definitions[entry.id] || sense?.definition || entry.context || '')}</div></div>`;
+    const first = allDefinitions(entry)[0];
+    return `<div><b>${escapeHtml(entry.head)}</b>${first?.pos ? ` <span class="tag">${escapeHtml(first.pos)}</span>` : ''}<div>${escapeHtml(first?.definition || entry.context || '')}</div>${first?.source ? `<div class="stat-note">${escapeHtml(first.source)}</div>` : ''}</div>`;
   }).join('');
   $('#reading-text').innerHTML = html;
   $('#reading-glossary').innerHTML = glossaryHtml;
