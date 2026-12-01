@@ -109,6 +109,11 @@ select { width: auto; }
 .word-table tr:last-child td { border-bottom: 0; }
 .word-table .word { font-family: var(--serif); font-size: 17px; }
 .word-table .empty { text-align: center; color: var(--muted); padding: 40px; }
+.edit-button { border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 5px 10px; font-size: 12px; color: var(--muted); }
+.edit-button:hover { color: var(--ink); background: var(--paper); }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 20; padding: 20px; }
+.modal-backdrop[hidden] { display: none; }
+.edit-card { width: min(520px, 100%); }
 .tag { display: inline-block; background: var(--sage-soft); color: var(--sage); border-radius: 99px; padding: 2px 9px; font-size: 11px; margin-right: 4px; }
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 

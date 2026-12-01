@@ -17,6 +17,8 @@ const state = {
   preview: null,
   definitions: store.get('definitions', {}),
   webDefinitions: {},
+  overrides: store.get('overrides', {}),
+  editingId: null,
   audioById: {},
   audioCounter: 0,
   progress: store.get('progress', {}),
@@ -49,7 +51,12 @@ async function api(path, options) {
   return data;
 }
 
-function entries() { return state.snapshot?.entries ?? []; }
+function entries() {
+  return (state.snapshot?.entries ?? []).map((entry) => {
+    const override = state.overrides[entry.id];
+    return override ? { ...entry, ...override } : entry;
+  });
+}
 function isFlagged(entry) { return Boolean(entry.flags?.length || entry.flag_reason); }
 function today() { return new Date().toISOString().slice(0, 10); }
 function allDefinitions(entry) {
@@ -240,7 +247,7 @@ function renderLibrary() {
           meaning ? escapeHtml(meaning) : '',
           entry.context ? `“${escapeHtml(entry.context)}”` : '',
         ].filter(Boolean).join(' · ');
-        return `<tr><td class="word">${escapeHtml(entry.head)}<div class="stat-note">${extras}</div>${pronunciationHtml(entry)}</td><td>${escapeHtml(entry.family)}</td><td>${escapeHtml(entry.source_note || '')} · line ${entry.source_line}</td><td>${status}</td></tr>`;
+        return `<tr><td class="word">${escapeHtml(entry.head)}<div class="stat-note">${extras}</div>${pronunciationHtml(entry)}</td><td>${escapeHtml(entry.family)}</td><td>${escapeHtml(entry.source_note || '')} · line ${entry.source_line}</td><td>${status} <button class="edit-button" data-edit="${escapeHtml(entry.id)}">Edit</button></td></tr>`;
       }).join('')
     : '<tr><td colspan="4" class="empty">No matching entries.</td></tr>';
 }
@@ -278,7 +285,14 @@ function renderPreview() {
     ['Ignored', stats.ignored_lines],
   ];
   $('#preview-content').innerHTML = `
-    <div class="preview-section"><h3>What was found</h3><div class="stat-grid">${tiles.map(([label, value]) => `<div class="stat-tile"><strong>${value}</strong><span>${label}</span></div>`).join('')}</div></div>
+    <div class="preview-section"><h3>What was found</h3><div class="stat-grid">${tiles.map(([label, value]) => `<div class="stat-tile"><strong>${value}</strong><span>${label}</span></div>`).join('')}</div>
+      <p class="hint">${(() => {
+        const known = new Set(entries().map((item) => item.id));
+        const fresh = state.preview.entries.filter((item) => !known.has(item.id)).length;
+        const updated = state.preview.entries.length - fresh;
+        return `Merging into your library: ${fresh} new, ${updated} already known, ${entries().length + fresh} total after import.`;
+      })()}</p>
+    </div>
     <div class="preview-section"><h3>Families detected</h3><ul class="family-list">${largest_families.map((family) => `<li><b>${escapeHtml(family.label)}</b> — <span>${family.members.map(escapeHtml).join(' · ')}</span></li>`).join('') || '<li>None</li>'}</ul></div>
     <div class="preview-section"><h3>Flagged for review</h3><ul class="review-list">${review_entries.map((entry) => `<li><code>${escapeHtml(entry.head)}</code> <span>line ${entry.line} · ${entry.flags.join(', ').replaceAll('_', ' ')}</span></li>`).join('') || '<li>None</li>'}</ul></div>
     <div class="preview-section"><h3>First entries</h3><ul class="review-list">${sample.slice(0, 8).map((entry) => `<li><code>${escapeHtml(entry.head)}</code> <span>${escapeHtml(entry.family)}${entry.context ? ` · “${escapeHtml(entry.context)}”` : ''}</span></li>`).join('')}</ul></div>
@@ -313,21 +327,9 @@ async function commitImport() {
       body: JSON.stringify({ entries: state.preview.entries, sources: [{ name: $('#note-name').value }] }),
     });
     await loadSnapshot();
-    toast(`Saved ${meta.entry_count} entries.`);
+    toast(`Added ${meta.added ?? 0}, updated ${meta.updated ?? 0}. ${meta.entry_count} entries total.`);
     switchView('dashboard');
   } catch (error) { toast(`Could not save: ${error.message}`); }
-}
-
-async function syncTrilium() {
-  const message = $('#import-message');
-  message.textContent = 'Syncing from Trilium…';
-  try {
-    const meta = await api('/api/sync', { method: 'POST' });
-    await loadSnapshot();
-    message.textContent = `Synced ${meta.entry_count} entries.`;
-    toast('Sync complete.');
-    switchView('dashboard');
-  } catch (error) { message.textContent = `Sync failed: ${error.message}`; }
 }
 
 function startSession() {
@@ -610,8 +612,41 @@ async function loadSnapshot() {
 }
 
 $('#analyze').addEventListener('click', analyze);
-$('#sync-trilium').addEventListener('click', syncTrilium);
 $('#start-session').addEventListener('click', startSession);
+$('#library-body').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-edit]');
+  if (!button) return;
+  const entry = entries().find((item) => item.id === button.dataset.edit);
+  if (!entry) return;
+  state.editingId = entry.id;
+  $('#edit-id').textContent = `${entry.source_note || 'Note'} · line ${entry.source_line}`;
+  $('#edit-head').value = entry.head;
+  $('#edit-context').value = entry.context || '';
+  $('#edit-meaning').value = state.definitions[entry.id] || '';
+  $('#edit-family').value = entry.family;
+  $('#edit-modal').hidden = false;
+});
+$('#edit-cancel').addEventListener('click', () => { $('#edit-modal').hidden = true; state.editingId = null; });
+$('#edit-save').addEventListener('click', () => {
+  if (!state.editingId) return;
+  const id = state.editingId;
+  state.overrides[id] = {
+    head: $('#edit-head').value.trim(),
+    context: $('#edit-context').value.trim(),
+    family: $('#edit-family').value.trim(),
+  };
+  const meaning = $('#edit-meaning').value.trim();
+  if (meaning) state.definitions[id] = meaning;
+  else delete state.definitions[id];
+  store.set('overrides', state.overrides);
+  store.set('definitions', state.definitions);
+  $('#edit-modal').hidden = true;
+  state.editingId = null;
+  renderLibrary();
+  renderFlagged();
+  renderDashboard();
+  toast('Entry updated on this device.');
+});
 $('#library-search').addEventListener('input', renderLibrary);
 $('#library-filter').addEventListener('change', renderLibrary);
 $('#flagged-list').addEventListener('click', (event) => {
@@ -639,7 +674,7 @@ $('#new-cards').addEventListener('change', updateCountSettings);
 $('#session-size').value = state.settings.sessionSize;
 $('#new-cards').value = state.settings.newCards;
 $('#backup-export').addEventListener('click', () => exportJson('lexicon-backup.json', {
-  snapshot: state.snapshot, definitions: state.definitions, webDefinitions: state.webDefinitions,
+  snapshot: state.snapshot, definitions: state.definitions, webDefinitions: state.webDefinitions, overrides: state.overrides,
   progress: state.progress, history: state.history, settings: state.settings,
 }));
 $('#backup-import').addEventListener('change', async (event) => {
@@ -651,10 +686,12 @@ $('#backup-import').addEventListener('change', async (event) => {
     state.snapshot = data.snapshot;
     state.definitions = data.definitions || {};
     state.webDefinitions = data.webDefinitions || {};
+    state.overrides = data.overrides || {};
     state.progress = data.progress || {};
     state.history = data.history || [];
     state.settings = data.settings || state.settings;
     store.set('definitions', state.definitions);
+    store.set('overrides', state.overrides);
     await idbSet('webDefinitions', state.webDefinitions);
     store.set('progress', state.progress);
     store.set('history', state.history);
@@ -809,14 +846,5 @@ async function init() {
   const savedModes = state.settings.modes || ['flashcard', 'type', 'choice', 'blank'];
   $$('.chip[data-mode]').forEach((chip) => chip.classList.toggle('is-on', savedModes.includes(chip.dataset.mode)));
   await loadSnapshot();
-  try {
-    const config = await api('/api/config');
-    $('#config-status').textContent = config.configured
-      ? `Trilium configured with ${config.note_count} note(s). Sync is ready.`
-      : 'Trilium is not configured yet.';
-  } catch {
-    $('#config-status').textContent = 'Local helper server is not running. Import needs it.';
-    $('#sync-dot').classList.add('is-error');
-  }
 }
 init();

@@ -7,13 +7,7 @@ services:
     environment:
       - LEXICON_HOST=0.0.0.0
       - LEXICON_PORT=8765
-      # Optional: set these instead of using config.json
-      - TRILIUM_URL=${TRILIUM_URL:-}
-      - ETAPI_TOKEN=${ETAPI_TOKEN:-}
-      - NOTE_IDS=${NOTE_IDS:-}
     volumes:
-      # Keeps imported notes and the dictionary pack across rebuilds
+      # Keeps imported notes across container rebuilds
       - ./web/data:/app/web/data
-      # Optional: uncomment to use a local config.json instead of env vars
-      # - ./config.json:/app/config.json:ro
     restart: unless-stopped

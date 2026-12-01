@@ -1,7 +1,7 @@
 """Parse plain-text vocabulary notes into structured entries.
 
 This module is the single source of truth for note parsing. It is used by the
-local helper server for both live ETAPI sync and manual text import.
+local helper server for manual text import.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import sys
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
 
@@ -32,12 +31,6 @@ SUFFIXES = tuple(
         reverse=True,
     )
 )
-
-BLOCK_TAGS = {
-    "p", "div", "li", "br", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5",
-    "h6", "blockquote", "section", "article", "table", "ul", "ol", "pre",
-}
-
 
 @dataclass
 class Entry:
@@ -106,47 +99,9 @@ def looks_related(a: str, b: str) -> bool:
     return False
 
 
-class _LineExtractor(HTMLParser):
-    """Extract one text line per block element from Trilium note HTML."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._parts: list[str] = []
-        self.lines: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag in BLOCK_TAGS:
-            self._flush()
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in BLOCK_TAGS:
-            self._flush()
-
-    def handle_data(self, data: str) -> None:
-        self._parts.append(data)
-
-    def _flush(self) -> None:
-        text = "".join(self._parts).strip()
-        if text:
-            self.lines.append(text)
-        self._parts = []
-
-    def result(self) -> list[str]:
-        self._flush()
-        return self.lines
-
-
-def html_to_lines(html: str) -> list[str]:
-    parser = _LineExtractor()
-    parser.feed(html)
-    parser.close()
-    return parser.lines
-
-
 def parse_lines(
     lines: Iterable[str],
     note_name: str = "",
-    alias_groups: list[list[str]] | None = None,
 ) -> tuple[list[Entry], dict]:
     """Parse raw note lines into deduplicated entries and preview statistics."""
     entries: dict[str, Entry] = {}
@@ -198,11 +153,11 @@ def parse_lines(
             flags=flags,
         )
 
-    assign_families(list(entries.values()), alias_groups or [])
+    assign_families(list(entries.values()))
     return list(entries.values()), dict(stats)
 
 
-def assign_families(entries: list[Entry], alias_groups: list[list[str]]) -> None:
+def assign_families(entries: list[Entry]) -> None:
     """Group spelling variants and derived forms into families."""
     parent = {entry.key: entry.key for entry in entries}
 
@@ -216,13 +171,6 @@ def assign_families(entries: list[Entry], alias_groups: list[list[str]]) -> None
         ra, rb = find(a), find(b)
         if ra != rb:
             parent[max(ra, rb)] = min(ra, rb)
-
-    by_key = {entry.key: entry for entry in entries}
-    for group in alias_groups:
-        keys = [key_for(item) for item in group]
-        known = [key for key in keys if key in by_key]
-        for key in known[1:]:
-            union(known[0], key)
 
     stems = {entry.key: stem(entry.key) for entry in entries}
     buckets: dict[str, list[str]] = defaultdict(list)
@@ -281,8 +229,8 @@ def preview(entries: list[Entry], stats: dict) -> dict:
     }
 
 
-def parse_text(text: str, note_name: str = "", alias_groups: list[list[str]] | None = None) -> dict:
-    entries, stats = parse_lines(text.splitlines(), note_name, alias_groups)
+def parse_text(text: str, note_name: str = "") -> dict:
+    entries, stats = parse_lines(text.splitlines(), note_name)
     return {"entries": [entry.to_dict() for entry in entries], "preview": preview(entries, stats)}
 
 

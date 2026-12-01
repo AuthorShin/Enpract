@@ -21,10 +21,7 @@
         <button class="nav-item" data-view="import"><span class="nav-icon">↧</span>Import</button>
         <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Settings</button>
       </nav>
-      <div class="rail-foot">
-        <div class="sync-dot" id="sync-dot"></div>
-        <span id="sync-label">local</span>
-      </div>
+      <div class="rail-foot"><span>100% local</span></div>
     </aside>
 
     <main class="main">
@@ -127,7 +124,7 @@
       <!-- Import -->
       <section class="view" id="view-import">
         <header class="page-head">
-          <div><p class="eyebrow">Step one</p><h1>Import notes</h1><p class="lede">Paste a note, or sync straight from Trilium. Nothing is saved until you confirm the preview.</p></div>
+          <div><p class="eyebrow">Step one</p><h1>Import notes</h1><p class="lede">Paste a note or choose a text file. New entries are added to your existing library — nothing is replaced. Nothing is saved until you confirm the preview.</p></div>
         </header>
         <div class="import-grid">
           <article class="card">
@@ -142,7 +139,6 @@
             <div class="button-row">
               <label class="file-button">Choose .txt file<input type="file" id="note-file" accept=".txt,.md,text/plain" hidden></label>
               <button class="primary-button" id="analyze">Analyze note <span>→</span></button>
-              <button class="ghost-button" id="sync-trilium">Sync from Trilium</button>
             </div>
             <div class="button-row">
               <label class="file-button">Import definitions JSON<input type="file" id="definitions-file" accept=".json" hidden></label>
@@ -181,11 +177,6 @@
             <div class="button-row"><button class="ghost-button" id="backup-export">Export JSON</button><label class="file-button">Restore<input type="file" id="backup-import" accept=".json" hidden></label></div>
           </article>
           <article class="card">
-            <h3>Connection</h3>
-            <p class="hint" id="config-status">Checking local configuration…</p>
-            <p class="hint">Copy <code>config.example.json</code> to <code>config.json</code> and add your Trilium URL, ETAPI token and note IDs to enable sync.</p>
-          </article>
-          <article class="card">
             <h3>Definitions</h3>
             <p class="hint" id="dictionary-info">Not imported yet.</p>
             <p class="hint">Use <strong>Import → Import definitions JSON</strong> to load your Merriam-Webster / Cambridge file. It stays on this device.</p>
@@ -202,6 +193,17 @@
         <div class="session-stage"><div class="card session-card" id="session-card"></div></div>
       </section>
     </main>
+  </div>
+  <div class="modal-backdrop" id="edit-modal" hidden>
+    <div class="card edit-card">
+      <h2>Edit entry</h2>
+      <p class="hint" id="edit-id"></p>
+      <div class="field"><label for="edit-head">Word or phrase</label><input id="edit-head"></div>
+      <div class="field"><label for="edit-context">Example from notes</label><input id="edit-context"></div>
+      <div class="field"><label for="edit-meaning">My meaning</label><textarea id="edit-meaning" rows="3" placeholder="Add a meaning you trust"></textarea></div>
+      <div class="field"><label for="edit-family">Family</label><input id="edit-family"></div>
+      <div class="button-row"><button class="primary-button" id="edit-save">Save</button><button class="ghost-button" id="edit-cancel">Cancel</button></div>
+    </div>
   </div>
   <div class="toast" id="toast" hidden></div>
   <script type="module" src="app.js"></script>

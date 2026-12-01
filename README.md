@@ -1,6 +1,6 @@
 # Lexicon
 
-A local-first vocabulary trainer built from Trilium notes. Everything runs on your machine: no cloud, no CDN, no external fonts, and no network requests from the webapp.
+A local-first vocabulary trainer built from your notes. Everything runs on your machine: no cloud, no CDN, no external fonts, no network requests from the webapp, and no note-service integration.
 
 ## Run
 
@@ -18,16 +18,6 @@ docker compose up -d --build
 
 Open <http://127.0.0.1:8765>. The container listens on `0.0.0.0` and publishes port 8765. Imported notes are bind-mounted at `./web/data`, so they survive container rebuilds.
 
-To sync from Trilium, either uncomment the `config.json` mount in `docker-compose.yml` or set environment variables in a `.env` file next to it:
-
-```
-TRILIUM_URL=http://192.168.1.10:8080
-ETAPI_TOKEN=your_token_here
-NOTE_IDS=id1,id2
-```
-
-Do not put a real token in `config.example.json`.
-
 ## GitHub / GHCR
 
 Repository: <https://github.com/AuthorShin/Enpract>
@@ -38,10 +28,14 @@ Pushes to `main` build and publish the image. No collaborators or co-authors are
 ## Import notes
 
 1. Go to **Import**, paste a note (one entry per line) or choose a `.txt` file, then **Analyze note**.
-2. Review the preview: lines read, duplicates removed, families, phrases, and entries flagged for review.
-3. **Save entries** to commit the snapshot.
+2. Review the preview: lines read, duplicates removed, families, and how many entries are new or already known.
+3. **Save entries** to add them to your library.
 
-To read directly from Trilium, copy `config.example.json` to `config.json`, set the URL, ETAPI token and note IDs, then click **Sync from Trilium**. The token stays in the local Python process, so no Trilium CORS changes are needed.
+Imports **merge** into the existing library: existing words keep their progress and manual edits, repeated words add occurrences, and new words are appended. Nothing is replaced.
+
+## Edit entries
+
+Every entry in the **Library** has an **Edit** button. You can change the word or phrase, the example from your notes, your own meaning, and its family. Edits are stored on this device and survive imports.
 
 ## Definitions (local file only)
 
@@ -55,32 +49,26 @@ PY
 python3 scripts/fetch_web_definitions.py
 ```
 
-This writes `definitions-from-web.json` (gitignored). In the app's **Import** view choose **Import definitions JSON**. Each word includes:
-
-- definitions and example sentences from both dictionaries
-- **CEFR level** where Cambridge publishes one (A1–C2); blank otherwise
-- **IPA phonetics** and embedded **audio pronunciation** for offline playback
-
-The pack is stored in IndexedDB and labeled by source. Fetched pages and audio are cached under `/tmp/opencode/dictpages` so re-runs avoid repeat requests.
+This writes `definitions-from-web.json` (gitignored). In **Import** choose **Import definitions JSON**. Each word includes definitions, example sentences, CEFR where Cambridge publishes it, IPA phonetics, and embedded audio for offline playback.
 
 ## Practice
 
-- **Cards per session** and **new cards per session** are adjustable in Settings; the rest are due reviews. The dashboard shows the breakdown.
-- Grading: Again / Hard / Good / Easy, with SM-2-style intervals and ease factors.
-- Modes: flashcards, type the word, multiple choice, fill in the blank. Words without imported definitions fall back to flashcards.
-- **Flashcards** show the word and one example sentence on the front. The back groups every sense by **part of speech**, then source, with each CEFR level and all examples.
-- Keyboard: Space reveals a flashcard, 1–4 grade a card, Enter checks a typed answer.
+- **Cards per session** and **New cards per session** are adjustable in Settings; the rest are due reviews.
+- Grading: Again / Hard / Good / Easy, with SM-2-style intervals.
+- Modes: flashcards, type the word, multiple choice, fill in the blank. Entries without definitions stay in the library and are editable; quiz prompts never reveal the answer.
+- **Flashcards** show the word and one example on the front; the back groups every sense by part of speech and source with CEFR tags and all examples.
+- Keyboard: Space reveals, 1–4 grades, Enter checks a typed answer.
 - **Reading** view generates template-based passages with target words highlighted, a glossary, and optional offline text-to-speech.
 
-Progress, streak, manual meanings, settings and imported packs live on your device. Use **Settings → Export JSON** for a full backup.
+Progress, streak, edits, settings and imported packs live on your device. Use **Settings → Export JSON** for a full backup.
 
 ## Layout
 
 - `engine/parser.py` — line parsing, deduplication and family grouping
-- `server.py` — localhost static server and `/api/import`, `/api/commit`, `/api/sync`
-- `scripts/fetch_web_definitions.py` — local definition fetcher (MW + Cambridge)
+- `server.py` — localhost server with `/api/import` and merging `/api/commit`
+- `scripts/fetch_web_definitions.py` — local MW/Cambridge definition fetcher
 - `web/` — the webapp
-- `fixtures/sample_note.txt` — the real note used as the parser fixture
+- `fixtures/sample_note.txt` — parser test fixture
 
 ## Quick check
 
